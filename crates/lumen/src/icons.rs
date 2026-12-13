@@ -1,0 +1,171 @@
+//! Application and file icons, loaded off the UI thread and cached for the
+//! life of the process, so a result's icon is fetched from the shell once.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use gpui::{App, RenderImage};
+use image::{Frame, RgbaImage};
+use lumen_core::platform::IconImage;
+
+use crate::state::AppState;
+
+/// Icons kept in memory (about 4 KB each at 100 % scaling). Past this the
+/// cache starts over; visible icons are simply loaded again.
+const CAPACITY: usize = 512;
+/// Large preview pictures kept (up to 256 KB each).
+const PREVIEW_CAPACITY: usize = 24;
+
+#[derive(Default)]
+pub struct IconCache {
+    /// `None`: the item has no icon of its own and keeps its glyph.
+    loaded: HashMap<String, Option<Arc<RenderImage>>>,
+    loading: HashSet<String>,
+    capacity: usize,
+}
+
+/// Small list icons and large preview pictures, cached separately.
+pub struct Images {
+    pub icons: IconCache,
+    pub previews: IconCache,
+}
+
+impl Default for Images {
+    fn default() -> Self {
+        Self {
+            icons: IconCache::with_capacity(CAPACITY),
+            previews: IconCache::with_capacity(PREVIEW_CAPACITY),
+        }
+    }
+}
+
+impl IconCache {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            capacity,
+            ..Self::default()
+        }
+    }
+
+    pub fn get(&self, source: &str) -> Option<Arc<RenderImage>> {
+        self.loaded.get(source)?.clone()
+    }
+
+    /// Stores loaded icons; returns the images evicted to make room.
+    fn insert(&mut self, icons: Vec<(String, Option<Arc<RenderImage>>)>) -> Vec<Arc<RenderImage>> {
+        let mut evicted = Vec::new();
+        if self.loaded.len() + icons.len() > self.capacity {
+            evicted.extend(self.loaded.drain().filter_map(|(_, image)| image));
+        }
+        for (source, image) in icons {
+            self.loading.remove(&source);
+            self.loaded.insert(source, image);
+        }
+        evicted
+    }
+}
+
+/// Loads the icons in `sources` that are neither cached nor already being
+/// loaded, `size` physical pixels wide, then repaints the launcher.
+pub fn request(sources: impl IntoIterator<Item = String>, size: u32, cx: &mut App) {
+    load(sources, size, false, cx);
+}
+
+/// Loads the large preview picture of `source` (a thumbnail when the shell
+/// has one), at most `size` physical pixels on each edge.
+pub fn request_preview(source: String, size: u32, cx: &mut App) {
+    load([source], size, true, cx);
+}
+
+fn load(sources: impl IntoIterator<Item = String>, size: u32, preview: bool, cx: &mut App) {
+    let state = cx.global_mut::<AppState>();
+    let cache = if preview {
+        &mut state.images.previews
+    } else {
+        &mut state.images.icons
+    };
+    let missing: Vec<String> = sources
+        .into_iter()
+        .filter(|source| !cache.loaded.contains_key(source) && cache.loading.insert(source.clone()))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let loader = state.icon_loader.clone();
+    let work = cx.background_executor().spawn(async move {
+        missing
+            .into_iter()
+            .map(|source| {
+                let result = if preview {
+                    loader.preview(&source, size)
+                } else {
+                    loader.load(&source, size)
+                };
+                let image = match result {
+                    Ok(icon) => icon.and_then(to_render_image),
+                    Err(err) => {
+                        log::debug!("no icon for {source}: {err}");
+                        None
+                    }
+                };
+                (source, image)
+            })
+            .collect::<Vec<_>>()
+    });
+    store(work, preview, cx);
+}
+
+/// Decodes a downloaded picture (JPEG, PNG or WebP) into the preview cache
+/// under `source`, off the UI thread, unless it is there already.
+pub fn request_encoded(source: String, bytes: Arc<[u8]>, cx: &mut App) {
+    let cache = &mut cx.global_mut::<AppState>().images.previews;
+    if cache.loaded.contains_key(&source) || !cache.loading.insert(source.clone()) {
+        return;
+    }
+    let work = cx.background_executor().spawn(async move {
+        let image = decode(&bytes);
+        if image.is_none() {
+            log::debug!("cannot decode the picture {source}");
+        }
+        vec![(source, image)]
+    });
+    store(work, true, cx);
+}
+
+/// Caches the images `work` loads, then repaints the launcher.
+fn store(work: gpui::Task<Vec<(String, Option<Arc<RenderImage>>)>>, preview: bool, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let icons = work.await;
+        cx.update(|cx| {
+            let images = &mut cx.global_mut::<AppState>().images;
+            let cache = if preview {
+                &mut images.previews
+            } else {
+                &mut images.icons
+            };
+            let evicted = cache.insert(icons);
+            for image in evicted {
+                cx.drop_image(image, None);
+            }
+            if let Some(window) = cx.global::<AppState>().window {
+                let _ = window.update(cx, |_, _, cx| cx.notify());
+            }
+        });
+    })
+    .detach();
+}
+
+/// The loader already produces BGRA, the layout GPUI uploads as is.
+fn to_render_image(icon: IconImage) -> Option<Arc<RenderImage>> {
+    let buffer = RgbaImage::from_raw(icon.width, icon.height, icon.bgra)?;
+    Some(Arc::new(RenderImage::new([Frame::new(buffer)])))
+}
+
+/// GPUI uploads BGRA: the red and blue channels of the decoded RGBA swap.
+fn decode(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut image = image::load_from_memory(bytes).ok()?.into_rgba8();
+    for pixel in image.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new([Frame::new(image)])))
+}

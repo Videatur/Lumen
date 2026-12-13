@@ -1,0 +1,2 @@
+// Windows resources of lumen.exe. GPUI loads icon id 1 for its windows.
+1 ICON "../../assets/lumen.ico"

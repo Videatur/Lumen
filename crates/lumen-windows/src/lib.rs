@@ -1,0 +1,131 @@
+//! Windows integration for `Lumen`, built on [windows-rs](https://github.com/microsoft/windows-rs).
+//!
+//! | Need                 | Windows API                                                        |
+//! |----------------------|--------------------------------------------------------------------|
+//! | Installed apps       | Shell `AppsFolder` known folder (`IShellItem` / `IEnumShellItems`) |
+//! | File index           | NTFS MFT (`FSCTL_ENUM_USN_DATA`) + USN journal (`FSCTL_READ_USN_JOURNAL`) |
+//! | File index fallback  | Parallel `FindFirstFileExW` walk                                   |
+//! | Index service        | Windows service (`LumenIndex`) + named pipe, installed via `runas` |
+//! | Elevated helper      | `ShellExecuteExW("runas")` + named pipe (fallback)                 |
+//! | Icons and thumbnails | `IShellItemImageFactory::GetImage`                                 |
+//! | Preview details      | `SHGetFileInfoW`, `GetFileAttributesExW`, version resource, `IShellLinkW` |
+//! | Launching            | `ShellExecuteW`, `explorer /select`                                |
+//! | System commands      | `LockWorkStation`, `SetSuspendState`, `SHEmptyRecycleBinW`, ...    |
+//! | Exchange rates       | `WinHTTP` GET (system TLS and proxy)                               |
+//! | Language, formats   | `GetUserPreferredUILanguages`, `GetLocaleInfoEx`                   |
+//! | Global shortcut      | `RegisterHotKey` on a dedicated message-loop thread                |
+//! | Notification icon    | `Shell_NotifyIconW` + `TrackPopupMenuEx` on its own thread         |
+//! | Installation         | Self-install to `%ProgramFiles%\Lumen`, Start menu `.lnk`, `Uninstall` key |
+//! | Launch at sign-in    | `HKCU\…\CurrentVersion\Run` value                                 |
+//! | Single instance      | Named mutex (`CreateMutexW`)                                       |
+//! | Frameless window     | Subclassed `WM_NCCALCSIZE`                                         |
+//! | Floating notes       | `WS_EX_TOOLWINDOW` + `SetWindowPos(HWND_TOPMOST)`                  |
+//! | Window position      | `WM_EXITSIZEMOVE`, `EnumDisplayMonitors`, `GetDpiForMonitor`       |
+//! | Settings pages       | `AllSystemSettings_*.xml` + `SHLoadIndirectString`                 |
+//!
+//! On other platforms the same types exist but return
+//! [`lumen_core::Error::Unsupported`], so the workspace still builds and
+//! the core can be developed and tested anywhere.
+
+#[cfg(windows)]
+mod apps;
+#[cfg(windows)]
+mod autostart;
+#[cfg(windows)]
+mod com;
+#[cfg(windows)]
+mod elevation;
+#[cfg(windows)]
+mod executor;
+#[cfg(windows)]
+mod file_index;
+#[cfg(windows)]
+mod floating;
+#[cfg(windows)]
+mod frame;
+#[cfg(windows)]
+mod hotkey;
+#[cfg(windows)]
+mod http;
+#[cfg(windows)]
+mod icons;
+#[cfg(windows)]
+mod inspect;
+#[cfg(windows)]
+mod install;
+mod locale;
+mod memory;
+#[cfg(windows)]
+mod monitors;
+#[cfg(windows)]
+mod ntfs;
+#[cfg(windows)]
+mod pipe;
+#[cfg(windows)]
+mod service;
+#[cfg(windows)]
+mod single_instance;
+#[cfg(windows)]
+mod system_settings;
+#[cfg(windows)]
+mod tray;
+#[cfg(windows)]
+mod volumes;
+#[cfg(windows)]
+mod walk;
+#[cfg(windows)]
+mod windows_search;
+
+#[cfg(windows)]
+pub use apps::ShellAppDiscovery;
+#[cfg(windows)]
+pub use autostart::{AUTOSTART_ARG, set_launch_at_startup};
+#[cfg(windows)]
+pub use elevation::is_elevated;
+#[cfg(windows)]
+pub use executor::ShellExecutor;
+#[cfg(windows)]
+pub use file_index::{HELPER_ARG, WindowsFileIndex, run_index_helper};
+#[cfg(windows)]
+pub use floating::{make_floating, set_always_on_top};
+#[cfg(windows)]
+pub use frame::{on_window_moved, remove_window_frame};
+#[cfg(windows)]
+pub use hotkey::HotkeyListener;
+#[cfg(windows)]
+pub use http::WinHttpClient;
+#[cfg(windows)]
+pub use icons::ShellIconLoader;
+#[cfg(windows)]
+pub use inspect::{ShellFileInspector, local_time_of};
+#[cfg(windows)]
+pub use install::{
+    INSTALL_ARG, Setup, UNINSTALL_ARG, is_installed_copy, launch_installed, message, run_install,
+    run_uninstall, setup_action,
+};
+pub use locale::system_locale;
+pub use memory::ProcessMemory;
+#[cfg(windows)]
+pub use monitors::monitors;
+#[cfg(windows)]
+pub use service::{SERVICE_ARG, run_service};
+#[cfg(windows)]
+pub use single_instance::SingleInstance;
+#[cfg(windows)]
+pub use system_settings::{WindowsSettingsCatalog, settings_icons_font};
+#[cfg(windows)]
+pub use tray::{TrayCommand, TrayIcon};
+#[cfg(windows)]
+pub use windows_search::WindowsSearch;
+
+#[cfg(not(windows))]
+mod unsupported;
+#[cfg(not(windows))]
+pub use unsupported::{
+    AUTOSTART_ARG, HELPER_ARG, HotkeyListener, INSTALL_ARG, SERVICE_ARG, Setup, ShellAppDiscovery,
+    ShellExecutor, ShellFileInspector, ShellIconLoader, SingleInstance, TrayCommand, TrayIcon,
+    UNINSTALL_ARG, WinHttpClient, WindowsFileIndex, WindowsSearch, WindowsSettingsCatalog,
+    is_elevated, is_installed_copy, launch_installed, local_time_of, make_floating, message,
+    monitors, on_window_moved, remove_window_frame, run_index_helper, run_install, run_service,
+    run_uninstall, set_always_on_top, set_launch_at_startup, settings_icons_font, setup_action,
+};

@@ -1,0 +1,66 @@
+# Lumen configuration.
+#
+# Lumen creates %APPDATA%\Lumen\config.toml on first start; every option can
+# also be changed from the launcher: search "Settings" -> "Lumen Settings".
+# Saving from there keeps the comments of this file.
+
+language = "auto"           # "auto" = Windows display language; or "en", "it", "de", "fr", ... (24 EU languages)
+hotkey = "alt+space"        # e.g. "ctrl+space", "win+shift+k", "f13"
+max_results_per_section = 6
+hide_on_blur = true         # hide the launcher when it loses focus
+launch_at_startup = true    # start Lumen (hidden) when you sign in to Windows
+
+[results]                   # result categories, like Spotlight's "Search results" (false = hidden)
+applications = true
+calculator = true           # arithmetic; conversions are [converter] enabled
+clock = true                # world clock: "time in Tokyo"
+wikipedia = true            # "wiki Bugatti Veyron", "what is a quasar"
+dictionary = true           # "define house" (Wiktionary)
+commands = true             # system commands; Lumen's own entries are always found
+snippets = true
+notes = true
+folders = true
+documents = true
+pdf = true
+images = true
+videos = true
+music = true
+archives = true
+other_files = true
+
+[system_settings]
+enabled = true              # pages and options of the Windows Settings app
+
+[file_search]
+enabled = true
+mode = "auto"               # "auto" = NTFS MFT + USN journal (Lumen Index service); "walk" = folder scan, never elevated
+scopes = []                 # "walk" only: folders to scan (empty = every fixed drive)
+exclude = ['\$recycle.bin\', '\system volume information\', '\windows\winsxs\',
+           '\windows\servicing\', '\appdata\local\temp\']
+rescan_minutes = 10         # "walk" only
+max_results = 12
+min_query_len = 2
+debounce_ms = 30
+contents = true             # also search inside files through the Windows Search index
+exclude_system_folders = false  # hide Windows, ProgramData and every AppData
+exclude_program_files = false   # hide files under Program Files (apps are still found)
+exclude_dev_folders = false     # hide node_modules, .git, target and similar
+
+[converter]
+enabled = true
+currency_rates = true       # download ECB rates from api.frankfurter.dev, cached for offline use
+currency = "EUR"            # target currency when none is typed ("7 usd" -> euro)
+currencies = ["USD", "EUR", "GBP", "CHF", "JPY", "CAD"]  # listed in the details panel
+
+[weather]
+enabled = true
+city = "Roma"               # place used by a bare "weather"; data from Open-Meteo
+
+[flights]
+enabled = true
+aerodatabox_key = ""        # optional AeroDataBox key: status, terminals, gates and times (empty = free data only)
+aerodatabox_service = "api.market"  # where the key comes from: "api.market" or "rapidapi"
+
+[notes]
+hotkey = "alt+n"            # shows or hides the notes window; empty for none
+always_on_top = true

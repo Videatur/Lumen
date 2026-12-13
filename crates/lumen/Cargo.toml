@@ -1,0 +1,30 @@
+[package]
+name = "lumen"
+description = "A fast Spotlight/Raycast-style launcher for Windows 11, built with GPUI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+env_logger.workspace = true
+futures.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+# JPEG/PNG/WebP decoders are already built for GPUI; used for Wikipedia pictures.
+image = { workspace = true, features = ["jpeg", "png", "webp"] }
+log.workspace = true
+raw-window-handle.workspace = true
+lumen-core.workspace = true
+lumen-windows.workspace = true
+unicode-segmentation.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true
+
+[lints]
+workspace = true

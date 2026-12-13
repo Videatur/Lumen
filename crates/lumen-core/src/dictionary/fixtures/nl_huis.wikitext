@@ -1,0 +1,806 @@
+{{zie-ook|huís}}
+{{=nld=}}
+[[Afbeelding:Woning aan de Sportlaan, Hoorn.JPG|thumb|right|250px|[1] Een vrijstaand '''huis'''.]]
+{{-pron-}}
+*{{sound}}: {{audio|nl-{{pn}}.ogg|{{pn}}|nld}}
+*{{WikiW|IPA}}: {{IPA-nl-standaard|hœys}}
+**{{pron-reg|N=a}} {{IPA|/ɦœʏ̯s/|nld}}
+**{{pron-reg|V=a}} {{IPA|/ɦœːs/|nld}}
+**{{pron-reg|L=a}} {{IPA|/hœːs/|nld}}
+{{-syll-}}
+*huis
+{{-etym-}}
+*{{erfwoord|nld}}, via {{dum}} {{Q|huus|dum}} van {{odt}} {{Q|hus|odt}}, in de betekenis van ‘woning’ aangetroffen vanaf 893 {{sijs}}
+{{-nlnoun-|{{pn}}|[[huizen]]|[[{{pn}}je]]|[[{{pn}}jes]]|bezield=niet geanimeerd|meta=fysiek}}
+{{-noun-|nld}}
+{{-l-|n}}
+#{{bouwkunde|nld}}, {{wonen|nld}} gebouw bestemd om in te wonen
+{{bijv-1|Zij wonen in een groot '''{{pn}}'''.}}
+{{citeer|boek|jaar=2018|auteur=Tim Voors|titel=Alleen, De Pacific Crest Trail te voet van Mexico naar Canada|uitgave=eBook: Mat-Zet bv, Soest|uitgever=Fontaine Uitgevers|taal=nl|citaat= Had ik de tocht niet beter 10 jaar kunnen uitstellen totdat ze uit huis zouden zijn?}}
+#geheel van de nakomelingen van één voorvader, verwijzing naar iemands [[afkomst]]
+{{bijv-1|Die mensen zijn alle afstammeling van het '''{{pn}}''' de Vries.}}
+#geheel van personen die officieel tot een vorstelijke familie worden gerekend
+{{bijv-1|Het '''{{pn}}''' van Oranje.}}
+#{{bedrijf|nld}} eenvoudige onderneming van twee of meer personen
+{{bijv-1|Producten zijn te koop bij ons '''{{pn}}'''.}}
+#iets wat gemaakt is om een bepaalde inhoud te bevatten
+{{bijv-1|Het '''{{pn}}''' van de kogel.}}
+#zetel van een belangrijk persoon, bedrijf of instelling
+{{bijv-1|Het Witte '''Huis''', het Anne Frank'''{{pn}}''', '''Huis''' ten Bosch, het Holland-Heineken'''{{pn}}'''.}}
+#{{astrologie|nld}} elk van de twaalf sectoren van een horoscoop die te maken hebben met verschillende levensgebieden
+{{bijv-1|Het eerste '''{{pn}}''' van de horoscoop vertelt je meer over iemands fysieke verschijning}}
+{{-syn-}}
+*[1] [[woonhuis]]
+*[2] [[geslacht]]
+*[4] [[firma]]
+*[5] [[omhulsel]]
+{{-hyper-}}
+*[1] [[woning]], [[pand]]
+{{-hypo-}}
+{{rel-top}}
+{{((}}
+*[[Hogerhuis]]
+*[[Lagerhuis]]
+*[[Oranjehuis]]
+*[[aalmishuis]]
+*[[aalmoezeniershuis]]
+*[[aanloophuis]]
+*[[aanzeghuis]]
+*[[aardehuis]]
+*[[achterhuis]]
+*[[ambachtshuis]]
+*[[arbeidershuis]]
+*[[armenhuis]]
+*[[armhuis]]
+*[[arresthuis]]
+*[[asielzoekershuis]]
+*[[baarhuis]]
+*[[babyhuis]]
+*[[badhuis]]
+*[[bakhuis]]
+*[[bankiershuis]]
+*[[bedehuis]]
+*[[beenderhuis]]
+*[[bejaardenhuis]]
+*[[belhuis]]
+*[[benedenhuis]]
+*[[berghuis]]
+*[[bestelhuis]]
+*[[beurshuis]]
+*[[bidhuis]]
+*[[bierhuis]]
+*[[bijhuis]]
+*[[binnenhuis]]
+*[[binnenshuis]]
+*[[bisschopshuis]]
+*[[bivakhuis]]
+*[[blijf-van-mijn-lijfhuis]]
+*[[blijfhuis]]
+*[[bloemenhuis]]
+*[[blokhuis]]
+*[[boelhuis]]
+*[[boerenhuis]]
+*[[bolhuis]]
+*[[boomhuis]]
+*[[boothuis]]
+*[[boshuis]]
+*[[boswachtershuis]]
+*[[botenhuis]]
+*[[boterhuis]]
+*[[bouwhuis]]
+*[[bovenhuis]]
+*[[brillenhuis]]
+*[[broederhuis]]
+*[[broekhuis]]
+*[[broodhuis]]
+*[[brouwhuis]]
+*[[brugwachtershuis]]
+*[[buitenhuis]]
+*[[buitenshuis]]
+*[[burgerhuis]]
+*[[burgershuis]]
+*[[buurhuis]]
+*[[buurthuis]]
+*[[campagnehuis]]
+*[[cellenhuis]]
+*[[champagnehuis]]
+*[[clubhuis]]
+*[[commissionairshuis]]
+*[[cultuurhuis]]
+*[[dakhuis]]
+*[[danshuis]]
+*[[diaconessenhuis]]
+*[[diaconiehuis]]
+*[[diensthuis]]
+*[[dijkhuis]]
+*[[dinghuis]]
+*[[distributiehuis]]
+*[[districthuis]]
+*[[districtshuis]]
+*[[dodenhuis]]
+*[[doktershuis]]
+*[[dolhuis]]
+*[[doorgangshuis]]
+*[[dorpshuis]]
+*[[douanehuis]]
+*[[driehuis]]
+*[[droomhuis]]
+*[[duifhuis]]
+*[[eengezinshuis]]
+*[[eethuis]]
+*[[effectenhuis]]
+*[[erfhuis]]
+*[[evenhuis]]
+*[[familiehuis]]
+*[[filmhuis]]
+{{==}}
+*[[fraterhuis]]
+*[[gastenhuis]]
+*[[gasthuis]]
+*[[gebedshuis]]
+*[[geboortehuis]]
+*[[gekkenhuis]]
+*[[gemeenlandshuis]]
+*[[gemeenschapshuis]]
+*[[gemeentehuis]]
+*[[gevangenhuis]]
+*[[gezinshuis]]
+*[[gezondheidshuis]]
+*[[gijzelaarshuis]]
+*[[gildehuis]]
+*[[godshuis]]
+*[[gokhuis]]
+*[[grachtenhuis]]
+*[[gradeerhuis]]
+*[[gravenhuis]]
+*[[greephuis]]
+*[[gruithuis]]
+*[[halalhuis]]
+*[[hallenhuis]]
+*[[hamerhuis]]
+*[[handelshuis]]
+*[[hans-en-grietjehuis]]
+*[[heerenhuis]]
+*[[herenhuis]]
+*[[herriehuis]]
+*[[hoekhuis]]
+*[[hoerenhuis]]
+*[[hoerhuis]]
+*[[hofhuis]]
+*[[hondenhuis]]
+*[[hoogerhuis]]
+*[[hooihuis]]
+*[[horrorhuis]]
+*[[hospicehuis]]
+*[[hufterhuis]]
+*[[huiszittenhuis]]
+*[[huurhuis]]
+*[[incentivehuis]]
+*[[inleefhuis]]
+*[[inloophuis]]
+*[[instroomhuis]]
+*[[invalidenhuis]]
+*[[jachthuis]]
+*[[jeugdhuis]]
+*[[justitiehuis]]
+*[[kaartenhuis]]
+*[[kabouterhuis]]
+*[[kakhuis]]
+*[[kamphuis]]
+*[[kangoeroehuis]]
+*[[kapittelhuis]]
+*[[keizershuis]]
+*[[kerkhuis]]
+*[[kersthuis]]
+*[[ketelhuis]]
+*[[kijkhuis]]
+*[[kinderhuis]]
+*[[klaaghuis]]
+*[[klimaathuis]]
+*[[klokhuis]]
+*[[klokkenhuis]]
+*[[klushuis]]
+*[[knekelhuis]]
+*[[koekoekshuis]]
+*[[koelhuis]]
+*[[koetshuis]]
+*[[koffiehuis]]
+*[[kogelhuis]]
+*[[koloniehuis]]
+*[[kompashuis]]
+*[[koningshuis]]
+*[[koophuis]]
+*[[koopmanshuis]]
+*[[kostershuis]]
+*[[kosthuis]]
+*[[kraanhuis]]
+*[[kruithuis]]
+*[[kwakhuis]]
+*[[landhuis]]
+*[[leasehuis]]
+*[[leemhuis]]
+*[[leenhuis]]
+*[[leer-werkhuis]]
+*[[leerhuis]]
+*[[leprozenhuis]]
+*[[lichthuis]]
+*[[liefdehuis]]
+*[[lijkenhuis]]
+*[[lijkhuis]]
+*[[logeerhuis]]
+*[[luisterhuis]]
+*[[lusthuis]]
+*[[maagdenhuis]]
+*[[makelaarshuis]]
+{{==}}
+*[[mannenhuis]]
+*[[mantelzorghuis]]
+*[[meidenhuis]]
+*[[meisjeshuis]]
+*[[mensenhuis]]
+*[[milieuhuis]]
+*[[missiehuis]]
+*[[modehuis]]
+*[[moederhuis]]
+*[[molenaarshuis]]
+*[[molenhuis]]
+*[[monumentenhuis]]
+*[[munthuis]]
+*[[muurhuis]]
+*[[muziekhuis]]
+*[[naaihuis]]
+*[[nachthuis]]
+*[[natuurvriendenhuis]]
+*[[nieuwbouwhuis]]
+*[[notarishuis]]
+*[[observatiehuis]]
+*[[omgangshuis]]
+*[[onderhuis]]
+*[[onderwaterhuis]]
+*[[onthaalhuis]]
+*[[ontwenningshuis]]
+*[[opbrengsthuis]]
+*[[operahuis]]
+*[[oppashuis]]
+*[[opvanghuis]]
+*[[oudemannenhuis]]
+*[[ouderhuis]]
+*[[ouderlijk huis]]
+*[[oudevrouwenhuis]]
+*[[padhuis]]
+*[[pakhuis]]
+*[[pandhuis]]
+*[[pandjeshuis]]
+*[[pannenhuis]]
+*[[pannenkoekenhuis]]
+*[[pannenkoekhuis]]
+*[[papierwarenhuis]]
+*[[parochiehuis]]
+*[[passantenhuis]]
+*[[passiefhuis]]
+*[[patriciërshuis]]
+*[[peilhuis]]
+*[[peperhuis]]
+*[[pesthuis]]
+*[[plankenhuis]]
+*[[plantagehuis]]
+*[[poephuis]]
+*[[polderhuis]]
+*[[politiehuis]]
+*[[pomphuis]]
+*[[poorthuis]]
+*[[poppenhuis]]
+*[[posthuis]]
+*[[pothuis]]
+*[[praathuis]]
+*[[prefabhuis]]
+*[[privéhuis]]
+*[[productiehuis]]
+*[[proveniershuis]]
+*[[provinciehuis]]
+*[[qathuis]]
+*[[quantumhuis]]
+*[[raadhuis]]
+*[[raadshuis]]
+*[[rasphuis]]
+*[[rechthuis]]
+*[[reformhuis]]
+*[[relaxhuis]]
+*[[rembrandthuis]]
+*[[rendez-voushuis]]
+*[[reptielenhuis]]
+*[[respijthuis]]
+*[[retraitehuis]]
+*[[rijhuis]]
+*[[rijtjeshuis]]
+*[[rusthuis]]
+*[[sacramentshuis]]
+*[[sashuis]]
+*[[schafthuis]]
+*[[schathuis]]
+*[[scheepvaarthuis]]
+*[[schepenhuis]]
+*[[schijthuis]]
+*[[schilderhuis]]
+*[[schoolhuis]]
+*[[schotelhuis]]
+*[[schuilhuis]]
+*[[schuitenhuis]]
+*[[seinhuis]]
+*[[sekshuis]]
+*[[slaaphuis]]
+*[[slachthuis]]
+{{==}}
+*[[slakkenhuis]]
+*[[sluishuis]]
+*[[snelweghuis]]
+*[[soephuis]]
+*[[softwarehuis]]
+*[[speelgoedhuis]]
+*[[speelhuis]]
+*[[spijkerhuis]]
+*[[spijshuis]]
+*[[spinhuis]]
+*[[spookhuis]]
+*[[sporthuis]]
+*[[spottershuis]]
+*[[stadhuis]]
+*[[stadshuis]]
+*[[stagiairehuis]]
+*[[stamhuis]]
+*[[stapelhuis]]
+*[[steenhuis]]
+*[[sterfhuis]]
+*[[strandhuis]]
+*[[studentenhuis]]
+*[[studiehuis]]
+*[[stuurhuis]]
+*[[suikerhuis]]
+*[[systeemhuis]]
+*[[tehuis]]
+*[[terreurhuis]]
+*[[theaterhuis]]
+*[[theehuis]]
+*[[thuis]]
+*[[thuishuis]]
+*[[timmerhuis]]
+*[[toehuis]]
+*[[tolhuis]]
+*[[toneelhuis]]
+*[[topsporthuis]]
+*[[torenhuis]]
+*[[transformatorhuis]]
+*[[traphuis]]
+*[[trappenhuis]]
+*[[tuchthuis]]
+*[[tuighuis]]
+*[[tuinhuis]]
+*[[tussenhuis]]
+*[[uitgevershuis]]
+*[[vaderhuis]]
+*[[vakantiehuis]]
+*[[vakwerkhuis]]
+*[[veerhuis]]
+*[[veiligheidshuis]]
+*[[veilinghuis]]
+*[[veldhuis]]
+*[[venduhuis]]
+*[[verbeterhuis]]
+*[[verdeelhuis]]
+*[[verdiepingshuis]]
+*[[verpleeghuis]]
+*[[verzamelhuis]]
+*[[verzendhuis]]
+*[[verzorgingshuis]]
+*[[vissershuis]]
+*[[vleeshuis]]
+*[[vlieghuis]]
+*[[vluchthuis]]
+*[[vogelhuis]]
+*[[volkshuis]]
+*[[vondelingenhuis]]
+*[[voorhuis]]
+*[[vorstenhuis]]
+*[[vrieshuis]]
+*[[vrouwenhuis]]
+*[[waarhuis]]
+*[[wachthuis]]
+*[[wafelhuis]]
+*[[wapenhuis]]
+*[[warenhuis]]
+*[[washuis]]
+*[[waterhuis]]
+*[[waterschapshuis]]
+*[[weekendhuis]]
+*[[weeshuis]]
+*[[wegloophuis]]
+*[[werkhuis]]
+*[[wevershuis]]
+*[[wijnhuis]]
+*[[winkelhuis]]
+*[[woonhuis]]
+*[[zaadhuis]]
+*[[zeemanshuis]]
+*[[ziekenhuis]]
+*[[zomerhuis]]
+*[[zonnehuis]]
+*[[zorghuis]]
+*[[zothuis]]
+*[[zottenhuis]]
+*[[zusterhuis]]
+{{))}}
+{{rel-bottom}}
+{{-drv-}}
+{{rel-top}}
+{{((}}
+*[[achthuizig]]
+*[[driehuizig]]
+*[[eenhuizig]]
+*[[huis van bewaring]]
+*[[huis-aan-huisbezoek]]
+*[[huis-aan-huisblad]]
+*[[huis-aan-huiscollecte]]
+*[[huis-aan-huisinzameling]]
+*[[huis-aan-huiskrant]]
+*[[huis-aan-huisreclame]]
+*[[huis-aan-huisverkoop]]
+*[[huis-aan-huisverkoper]]
+*[[huis-tuin-en-keukengebruik]]
+*[[huis-tuin-en-keukenmiddel]]
+*[[huis-tuin-en-keukenmiddeltje]]
+*[[huis-tuin-en-keukenoplossing]]
+*[[huisaccountant]]
+*[[huisadres]]
+*[[huisadvocaat]]
+*[[huisafval]]
+*[[huisakte]]
+*[[huisaltaar]]
+*[[huisanalyse]]
+*[[huisapotheek]]
+*[[huisarbeid]]
+*[[huisarchief]]
+*[[huisarchitect]]
+*[[huisarrest]]
+*[[huisartiest]]
+*[[huisarts]]
+*[[huisbaas]]
+*[[huisbak]]
+*[[huisbakken]]
+*[[huisband]]
+*[[huisbank]]
+*[[huisbankier]]
+*[[huisbar]]
+*[[huisbazin]]
+*[[huisbediende]]
+*[[huisbel]]
+*[[huisbereid]]
+*[[huisbewaarder]]
+*[[huisbewoner]]
+*[[huisbezitter]]
+*[[huisbezoek]]
+*[[huisbig]]
+*[[huisbij]]
+*[[huisbioscoop]]
+*[[huisblad]]
+*[[huisblas]]
+*[[huisboktor]]
+*[[huisbraak]]
+*[[huisbrand]]
+*[[huisbrandstof]]
+*[[huisbreker]]
+*[[huiscavia]]
+*[[huiscentrale]]
+*[[huischoreograaf]]
+{{==}}
+*[[huiscollecte]]
+*[[huiscommissie]]
+*[[huiscomponist]]
+*[[huiscomputer]]
+*[[huisconcert]]
+*[[huiscorrectie]]
+*[[huiscrèche]]
+*[[huisdealer]]
+*[[huisdeur]]
+*[[huisdichter]]
+*[[huisdier]]
+*[[huisdierenpolitie]]
+*[[huisdokter]]
+*[[huisduif]]
+*[[huiseigenaar]]
+*[[huiself]]
+*[[huisfeest]]
+*[[huisfilosoof]]
+*[[huisfonds]]
+*[[huisfotograaf]]
+*[[huisgebod]]
+*[[huisgeit]]
+*[[huisgemaakt]]
+*[[huisgemeente]]
+*[[huisgenoot]]
+*[[huisgerief]]
+*[[huisgerookt]]
+*[[huisgeur]]
+*[[huisgezelschap]]
+*[[huisgezin]]
+*[[huisgod]]
+*[[huishaan]]
+*[[huishamster]]
+*[[huisheer]]
+*[[huishond]]
+*[[huishouden]]
+*[[huishoudster]]
+*[[huishuur]]
+*[[huisindustrie]]
+*[[huisinrichting]]
+*[[huisjas]]
+*[[huisjongen]]
+*[[huisjurist]]
+*[[huisjurk]]
+*[[huiskamer]]
+*[[huiskapel]]
+*[[huiskapelaan]]
+*[[huiskat]]
+*[[huiskerk]]
+*[[huiskip]]
+*[[huiskleren]]
+*[[huiskleur]]
+*[[huisknecht]]
+*[[huiskraai]]
+*[[huiskrekel]]
+*[[huiskring]]
+*[[huisleraar]]
+*[[huisleverancier]]
+{{==}}
+*[[huislinnen]]
+*[[huislook]]
+*[[huisman]]
+*[[huismarter]]
+*[[huismeester]]
+*[[huismerk]]
+*[[huismiddel]]
+*[[huismiddeltje]]
+*[[huismijt]]
+*[[huismoeder]]
+*[[huismoedertje]]
+*[[huismuis]]
+*[[huismus]]
+*[[huismuts]]
+*[[huismuziek]]
+*[[huisnaam]]
+*[[huisnijverheid]]
+*[[huisnummer]]
+*[[huisonderwijs]]
+*[[huisonderwijzer]]
+*[[huisoppas]]
+*[[huisorde]]
+*[[huisorgaan]]
+*[[huisorgel]]
+*[[huisorkest]]
+*[[huispak]]
+*[[huisparfum]]
+*[[huispersoneel]]
+*[[huispianist]]
+*[[huisplan]]
+*[[huisplantage]]
+*[[huispoes]]
+*[[huispost]]
+*[[huisprelaat]]
+*[[huisprijs]]
+*[[huisraad]]
+*[[huisrat]]
+*[[huisrecht]]
+*[[huisregel]]
+*[[huisreglement]]
+*[[huisruil]]
+*[[huisschilder]]
+*[[huisschoeisel]]
+*[[huisschoen]]
+*[[huisschrijver]]
+*[[huisslaaf]]
+*[[huissleutel]]
+*[[huissloof]]
+*[[huisspin]]
+*[[huisspitsmuis]]
+*[[huisspook]]
+*[[huisstijl]]
+*[[huisstof]]
+*[[huistaak]]
+*[[huisteelt]]
+*[[huistelefoon]]
+*[[huisterrorist]]
+*[[huistiran]]
+*[[huistoe]]
+{{==}}
+*[[huisuitzetting]]
+*[[huisvader]]
+*[[huisvarken]]
+*[[huisverbod]]
+*[[huisverkoop]]
+*[[huisvesten]]
+*[[huisvideo]]
+*[[huisvlieg]]
+*[[huisvlijt]]
+*[[huisvogel]]
+*[[huisvrede]]
+*[[huisvredebreuk]]
+*[[huisvriend]]
+*[[huisvriendin]]
+*[[huisvrouw]]
+*[[huisvuil]]
+*[[huiswaard]]
+*[[huiswaarts]]
+*[[huiswarming]]
+*[[huiswerk]]
+*[[huiswijn]]
+*[[huiswinterkoning]]
+*[[huiswoordvoerder]]
+*[[huiszoeking]]
+*[[huiszwaluw]]
+*[[huiszwam]]
+*[[huizenaanbod]]
+*[[huizenbestand]]
+*[[huizenbezit]]
+*[[huizenbezitter]]
+*[[huizenblok]]
+*[[huizenbouw]]
+*[[huizenbouwer]]
+*[[huizenbouwproject]]
+*[[huizencrisis]]
+*[[huizenhoog]]
+*[[huizenjacht]]
+*[[huizenkant]]
+*[[huizenkoper]]
+*[[huizenmarkt]]
+*[[huizenprijs]]
+*[[huizenrij]]
+*[[huizentrein]]
+*[[huizenverkoop]]
+*[[huizenvoorraad]]
+*[[langhuisboerderij]]
+*[[negenhuizig]]
+*[[tienhuizig]]
+*[[twaalfhuizig]]
+*[[tweehuizig]]
+*[[uithuisplaatsing]]
+*[[uithuiszetting]]
+*[[uithuizig]]
+*[[veelhuizig]]
+*[[verhuizen]]
+*[[vierhuizig]]
+*[[vijfhuizig]]
+*[[zeshuizig]]
+*[[zevenhuizig]]
+{{))}}
+{{rel-bottom}}
+{{-rel-}}
+*[[huizer]], [[huizing]], [[inhuizen]], [[samenhuizen]], [[verhuizing]]
+*[1] [[appartement]], [[bungalow]], [[complex]], [[flat]], [[gebouw]], [[honk]], [[huurwoning]], [[hypotheek]], [[koophuis]], [[kot]], [[onderdak]], [[onderkomen]], [[onroerende goederen]], [[oord]], [[pand]], [[perceel]], [[residentie]], [[stekkie]], [[stulp]], [[vastgoed]], [[verblijf]], [[verblijfplaats]], [[villa]], [[woning]]
+{{-ref-}}
+* [[huisjes melken]], [[huisje, boompje, beestje]], [[ouderlijk huis]]
+{{-prov-}}
+{{fras|nld|als de kat van huis is, dansen de muizen op tafel|n=1}}
+*[1] [[Dat is niet om over naar huis te schrijven.]]
+*[1] [[Elk huis heeft zijn kruis.]] (alt. [[Ieder huisje heeft zijn kruisje.]])
+*[1] [[Het huis is te klein.]]
+*[1] [[Hij is het zonnetje in huis.]]
+*[1] [[Wat het huis verliest, brengt het weer terug.]]
+{{-expr-}}
+{{rel-top}}
+{{((}}
+{{expr|num=1|er is geen huis met hem te houden|}}
+{{expr|num=1|ergens kind aan huis zijn|}}
+{{expr|num=1|heer des huizes|}}
+{{expr|num=1|met de deur in huis vallen|}}
+{{expr|num=1|ten huize van|}}
+{{expr|num=1|van goeden huize|}}
+{{expr|num=1|van huis en haard verdreven|}}
+{{expr|'''Huizen''' op iemand kunnen bouwen|sterk op iemand kunnen vertrouwen}}
+{{expr|Een gouden dak op het '''huis''' hebben|wonen in een huis dat gebouwd is met geleend geld}}
+{{expr|Een zilveren dak op het '''huis''' hebben|wonen in een huis dat gebouwd is met geleend geld}}
+{{expr|Ergens als kind in '''huis''' zijn|ergens bekend of goed behandeld worden}}
+{{expr|Ik zet daar geen voet meer in '''huis'''|Ik wil hen niet meer bezoeken}}
+{{expr|In een glazen '''huis''' wonen|een persoon wier handelen veel kritiek kan krijgen omdat deze openbaar te volgen is}}
+{{expr|In het '''huis''' van de gehangene spreekt men niet van de strop|}}
+{{expr|Met de deur in '''huis''' vallen|meteen ter zake komen / onmiddellijk over datgene beginnen waarvoor men kwam zonder}}
+{{expr|Steeds verder van '''huis''' raken|verder van je doel afraken}}
+{{expr|Zuinigheid met vlijt, bouwt '''huizen''' als kastelen.|door te sparen krijg je uiteindelijk een grote som geld}}
+{{))}}
+{{rel-bottom}}
+{{-trans-}}
+{{trans-top|1. gebouw bestemd om in te wonen}}
+*{{afr}}: {{trad|af|huis}}
+*{{ain}}: {{trad|ain|チセ}} ([[cise]])
+*{{akk}}: {{trad|akk|bît}}
+*{{sqi}}: {{trad|sq|shtëpi}}
+*{{ang}}: {{trad|ang|hūs}}
+*{{tay}}: {{trad|tay|ngrasal}}, {{trad|tay|moráu}}
+*{{ave}}: {{trad|ave|demāna}}, {{trad|ave|nmāna}}
+*{{eus}}: {{trad|eu|etxe}}
+*{{bul}}: {{trad|bg|къща}} {{f}}
+*{{cat}}: {{trad|ca|casa}} {{f}}
+*{{zho}}: {{trad|zh|房子}} (fángzi)
+*{{dan}}: {{trad|da|hus}} {{n}}
+*{{deu}}: {{trad|de|Haus}} {{n}}
+*{{egy}}: {{trad|egy|PR}}
+*{{eng}}: {{trad|en|house}}
+*{{epo}}: {{trad|eo|domo}}
+*{{est}}: {{trad|et|maja}}
+*{{fin}}: {{trad|fi|talo}}
+*{{fra}}: {{trad|fr|maison}} {{f}}
+*{{fao}}: {{trad|fo|hús}} {{n}}
+*{{ell}}: {{trad|el|σπίτι}} {{n}}
+*{{heb}}: {{trad|he|בית}} (beit)
+*{{hin}}: {{trad|hi|मकान}} (makān) {{m}}
+*{{hit}}: {{trad|hit|parn}}, {{trad|hit|pir}}
+*{{hun}}: {{trad|hu|ház}}
+*{{isl}}: {{trad|is|hús}}
+*{{ido}}: {{trad|io|domo}}
+*{{ind}}: {{trad|id|rumah}}
+*{{ita}}: {{trad|it|casa}} {{f}}
+*{{jpn}}: {{trad|ja|家}} (ie) {{f}}
+*{{cop}}: {{trad|cop|ⲏⲓ}} {{m}}, {{trad|cop|ⲏⲉⲓ}} {{m}}
+*{{kor}}: {{trad|ko|집}} (jip)
+*{{lat}}: {{trad|la|domus}} {{f}}
+{{trans-mid}}
+*{{lav}}: {{trad|lv|māja}}
+*{{lim}}: {{trad|li|hoes}}
+*{{lit}}: {{trad|lt|namas}}
+*{{enm}}: {{trad|enm|hous}}
+*{{min}}: {{trad|min|rumah}}
+*{{mkd}}: {{trad|mk|куќа}} {{f}}
+*{{nor}}: {{trad|no|hus}} {{n}}
+*{{nno}}: {{trad|nn|hus}} {{n}}
+*{{ukr}}: {{trad|uk|дім}} {{m}} (dim), {{trad|uk|будинок}} {{m}} (budynok)
+*{{osc}}: {{trad|osc|𐌌𐌖𐌁𐌝𐌓𐌕}} (triibum)
+*{{grc}}: {{trad|grc|οἷκος}} (oĩkos), {{trad|grc|οἰκία}} (oikia)
+*{{goh}}: {{trad|goh|hūs}}
+*{{sga}}: {{trad|sga|teċ}}
+*{{chu}}: {{trad|chu|домъ}} (domŭ)
+*{{non}}: {{trad|no|hus}} {{n}}
+*{{fas}}: {{trad|fa|خانه}}
+*{{pap}}: {{trad|pap|kas}} ''(Curaçao)'', {{trad|pap|cas}} ''(Aruba)''
+*{{pol}}: {{trad|pl|dom}} {{m}}
+*{{por}}: {{trad|pt|casa}} {{f}}
+*{{que}}: {{trad|qu|wasi}}
+*{{ron}}: {{trad|ro|casă}} {{f}}
+*{{rus}}: {{trad|ru|дом}} {{m}} (dom)
+*{{sux}}: {{trad|sux|e₂}}
+*{{slk}}: {{trad|sk|dom}} {{m}}
+*{{spa}}: {{trad|es|casa}} {{f}}
+*{{swa}}: {{trad|sw|nyumba}}
+*{{xto}}: {{trad|xto|oṣke}}, {{trad|xto|waṣt}}
+*{{txb}}: {{trad|txb|ost}}, {{trad|txb|oskai}}
+*{{trv}}: {{trad|trv|sápah}}
+*{{ces}}: {{trad|cs|dům}} {{m}}
+*{{tur}}: {{trad|tr|ev}}
+*{{kcg}}: {{trad|kcg|a̱li}} [[ka#Tyap|''ka'']]
+*{{vie}}: {{trad|vi|nhà}}, {{trad|vi|ngôi nhà}}, {{trad|vi|căn nhà}}
+*{{cym}}: {{trad|cy|ty}}
+*{{swe}}: {{trad|sv|hus}} {{n}}
+{{trans-bottom}}
+{{-verb-|0}}
+{{1ps|huizen}}
+{{-preval-}}
+{{wel-GB}}
+{{Leesonderzoek-2013}}
+{{-info-}}
+{{refs}}
+
+{{=afr=}}
+{{-pron-}}
+{{audio-afr|/ɦœʏ̯s/}}
+{{-afnoun-|{{pn}}|{{pn}}e}}
+{{-noun-|afr}}
+'''{{pn}}'''
+#[[#Nederlands|{{pn}}]]
+
+{{=spa=}}
+{{-verb-|0}}
+{{-esverb-form-|huir}}
+{{esverb-form|huir|pers=2|num=p}}
+{{-esverb-form-|huirse}}
+{{esverb-form|huirse|pers=2|num=p}}
+{{Clr}}
+
+
+{{kcg-interwiki}}
