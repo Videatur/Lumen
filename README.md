@@ -4,7 +4,7 @@
 
 # Lumen
 
-**A blazing-fast, keyboard-first launcher for Windows 11, inspired by macOS Spotlight and Raycast.**
+**A fast, keyboard-first launcher for Windows 11, inspired by macOS Spotlight and Raycast.**
 
 Written entirely in Rust and rendered on the GPU with [GPUI](https://gpui.rs).
 
@@ -49,62 +49,62 @@ install: one self-contained `lumen.exe` that installs itself.
 
 ## Highlights
 
-- ⚡ **Instant.** Synchronous providers answer in microseconds on the UI thread; slow work
+- **Instant.** Synchronous providers answer in microseconds on the UI thread; slow work
   (file index, network) runs in the background and stale results are discarded.
-- 🗂️ **Every file, in real time.** Like *Everything*, Lumen reads the NTFS master file table
+- **Every file, in real time.** Like *Everything*, Lumen reads the NTFS master file table
   and follows the USN change journal, so new, renamed and deleted files show up immediately.
-- 🧠 **Smart ranking.** Word-aware matching (prefix, substring, acronyms such as `vsc` →
+- **Smart ranking.** Word-aware matching (prefix, substring, acronyms such as `vsc` →
   Visual Studio Code) combined with *frecency*: what you use often and recently floats up.
-- 🌍 **Speaks your language.** The whole interface and every keyword in the 24 official EU
+- **Speaks your language.** The whole interface and every keyword in the 24 official EU
   languages, picked from Windows, with English keywords always accepted.
-- 🔒 **Local first.** No telemetry, no web-search fallback. Network features use free,
+- **Local first.** No telemetry, no web-search fallback. Network features use free,
   key-less public APIs and can each be turned off.
 
 ## Features
 
 ### Search
 
-| | What | Examples |
-|---|---|---|
-| 🚀 | **Applications**: Win32 and Store/MSIX apps from the shell's `AppsFolder` | `code`, `vsc`, `word` |
-| 📁 | **Files and folders** on every fixed NTFS drive, with Images, Videos, Music sections | `invoice 2024`, `.psd` |
-| 🏷️ | **Type and folder filters**: type a kind and press <kbd>Tab</kbd> to turn it into a tag | `pdf` <kbd>Tab</kbd> `report`, `/documents` <kbd>Tab</kbd> |
-| 📄 | **File contents** through the Windows Search index | any word inside a document |
-| ⚙️ | **Windows Settings**: ~1,000 pages and options from the Settings app's own index | `bluetooth`, `night light` |
-| 🖥️ | **System commands**: lock, sleep, shut down, restart, sign out, empty Recycle Bin | `lock`, `empty bin` |
-| 🔗 | **URLs and paths** opened directly | `github.com`, `C:\Windows` |
+| Feature | Examples |
+|---|---|
+| **Applications**: Win32 and Store/MSIX apps from the shell's `AppsFolder` | `code`, `vsc`, `word` |
+| **Files and folders** on every fixed NTFS drive, with Images, Videos, Music sections | `invoice 2024`, `.psd` |
+| **Type and folder filters**: type a kind and press <kbd>Tab</kbd> to turn it into a tag | `pdf` <kbd>Tab</kbd> `report`, `/documents` <kbd>Tab</kbd> |
+| **File contents** through the Windows Search index | any word inside a document |
+| **Windows Settings**: ~1,000 pages and options from the Settings app's own index | `bluetooth`, `night light` |
+| **System commands**: lock, sleep, shut down, restart, sign out, empty Recycle Bin | `lock`, `empty bin` |
+| **URLs and paths** opened directly | `github.com`, `C:\Windows` |
 
 ### Instant answers
 
-| | What | Examples |
-|---|---|---|
-| 🧮 | **Calculator** powered by [fend](https://github.com/printfn/fend), with a time budget | `2+2`, `sqrt(2)`, `0xff to decimal`, `20% of 80` |
-| 📏 | **Unit conversion**, Spotlight-style, with a panel of related units | `7km`, `100°F`, `50 m²`, `7 km in yd` |
-| 💱 | **Currency conversion** with ECB rates, cached for offline use | `7 usd`, `$7`, `100 € in £` |
-| 🌤️ | **Weather**: current conditions, next hours and days | `weather`, `weather in Denver` |
-| 🕐 | **World clock** and time-zone conversion, fully offline | `time in Tokyo`, `8am PST`, `15:00 in Tokyo` |
-| ✈️ | **Flight status** with an offline map of the route and live position | `BA251`, `flight LH400` |
-| 📈 | **Stocks**: price, change, the day's chart, ranges, volume and P/E | `AAPL`, `ENI.MI`, `stock apple` |
-| 📚 | **Wikipedia** summary with picture and key facts from Wikidata | `wiki Bugatti Veyron`, `what is a quasar` |
-| 📖 | **Dictionary** definitions from Wiktionary, in your language | `define house` |
+| Feature | Examples |
+|---|---|
+| **Calculator** powered by [fend](https://github.com/printfn/fend), with a time budget | `2+2`, `sqrt(2)`, `0xff to decimal`, `20% of 80` |
+| **Unit conversion**, Spotlight-style, with a panel of related units | `7km`, `100°F`, `50 m²`, `7 km in yd` |
+| **Currency conversion** with ECB rates, cached for offline use | `7 usd`, `$7`, `100 € in £` |
+| **Weather**: current conditions, next hours and days | `weather`, `weather in Denver` |
+| **World clock** and time-zone conversion, fully offline | `time in Tokyo`, `8am PST`, `15:00 in Tokyo` |
+| **Flight status** with an offline map of the route and live position | `BA251`, `flight LH400` |
+| **Stocks**: price, change, the day's chart, ranges, volume and P/E | `AAPL`, `ENI.MI`, `stock apple` |
+| **Wikipedia** summary with picture and key facts from Wikidata | `wiki Bugatti Veyron`, `what is a quasar` |
+| **Dictionary** definitions from Wiktionary, in your language | `define house` |
 
 ### Productivity
 
-- 📝 **Notes**: a floating Markdown editor with live formatting, opened with
+- **Notes**: a floating Markdown editor with live formatting, opened with
   <kbd>Alt</kbd>+<kbd>N</kbd> or from the launcher; notes are plain `.md` files, searchable
   from Lumen, with a 30-day "recently deleted" list.
-- ✂️ **Snippets**: save pieces of text or code, find them by name and copy them with
+- **Snippets**: save pieces of text or code, find them by name and copy them with
   <kbd>Enter</kbd>.
-- 🎛️ **Settings in the launcher**: every option of `config.toml` is editable in place, saved
+- **Settings in the launcher**: every option of `config.toml` is editable in place, saved
   instantly with the file's comments preserved; language, hotkey and most options apply live.
 
 ### Windows integration
 
-- 📦 **Self-installing**: one UAC prompt installs Lumen into `Program Files`, adds it to the
+- **Self-installing**: one UAC prompt installs Lumen into `Program Files`, adds it to the
   Start menu and to *Settings → Apps*, and registers the index service.
-- 🛠️ **`Lumen Index` service**: reads the file tables as `LocalSystem` so the launcher itself
+- **`Lumen Index` service**: reads the file tables as `LocalSystem` so the launcher itself
   never runs elevated.
-- 🔔 **Tray icon**, **launch at sign-in**, **single instance**, and a **draggable window**
+- **Tray icon**, **launch at sign-in**, **single instance**, and a **draggable window**
   that remembers where you left it.
 
 ## Installation
