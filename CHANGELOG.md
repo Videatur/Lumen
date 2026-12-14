@@ -32,11 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Quicklinks**, as in Raycast: 15 built-in sites (`google`, `youtube`, `wikipedia`, `maps`,
   `translate`, `amazon`, `github`, `chatgpt`, `claude`…) followed by a search
   (`google gatti`) open the search directly; <kbd>Tab</kbd> on a keyword turns it into a tag
-  (🔗 Google) so that everything typed next is searched there. Add your own links with a
+  (*Google*) so that everything typed next is searched there. Add your own links with a
   `{query}` placeholder, or switch built-in ones off, in *Settings → Quicklinks*
   (`[quicklinks]`).
 - **Text translation**: `traduci in inglese` (or `translate to German`, in any interface
-  language) followed by <kbd>Tab</kbd> turns into a tag (🌍 Rileva lingua → Inglese); the
+  language) followed by <kbd>Tab</kbd> turns into a tag (*Rileva lingua → Inglese*); the
   text typed next is translated in a side panel and <kbd>Enter</kbd> copies the translation.
   Works out of the box with MyMemory, or with Azure AI Translator (2 million characters a
   month free) once a key and region are set in *Settings → Traduzione* (`[translate]`).
@@ -104,13 +104,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the elevated helper and launcher open pipes without allowing the server to impersonate
   them.
 
-## [0.3.1]
+## [0.3.1] - 2026-12-14
 
 ### Changed
 
-- Weather now use gzip compressed as only option for retrive data
+- Weather data is now always downloaded gzip-compressed.
 
-## [0.3.0]
+## [0.3.0] - 2026-12-14
 
 ### Added
 
@@ -128,7 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   modification time, read from the master file table and kept current by the USN journal
   (about 4 bytes per file); the index service is updated automatically (one UAC prompt).
 
-## [0.2.0]
+## [0.2.0] - 2026-12-14
 
 ### Added
 

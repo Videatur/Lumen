@@ -5,7 +5,7 @@
 //! Only a known flight number is looked up (see [`parse_query`]); a code
 //! typed in lower case (`ba251`) only when its row is selected. The data
 //! comes from the public `FlightStats` pages (`[flights] flightstats`, on
-//! by default, personal use: see [`flightstats`]), or with the user's own
+//! by default, personal use: see the `flightstats` module), or with the user's own
 //! `AeroDataBox` key (`[flights] aerodatabox_key`) from `AeroDataBox`
 //! first. When neither knows the flight, the live position from `adsb.fi`
 //! is shown without a route. Airport positions are from `OurAirports`

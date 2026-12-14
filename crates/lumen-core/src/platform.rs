@@ -169,7 +169,7 @@ const WARM_UP_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 /// Opens a connection to the host of `url` (see [`HttpClient::warm_up`])
 /// while the user is still typing, so that the request that follows does
 /// not wait for the TLS handshake (400–700 ms). At most once every
-/// [`WARM_UP_EVERY`] per host. Blocks: call it on a background thread.
+/// `WARM_UP_EVERY` (30 s) per host. Blocks: call it on a background thread.
 pub fn warm_up(http: &dyn HttpClient, url: &str, headers: &[(&str, &str)]) {
     use std::collections::HashMap;
     use std::sync::{Mutex, PoisonError};

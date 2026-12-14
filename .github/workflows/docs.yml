@@ -1,0 +1,61 @@
+name: Docs
+
+# Builds the rustdoc documentation of the workspace and publishes it on
+# GitHub Pages. One-time setup: Settings > Pages > Source = "GitHub Actions".
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time; a newer push replaces a queued one, but a
+# deployment that is already running is allowed to finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Like clippy in CI: a broken or private intra-doc link fails the build.
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  build:
+    name: Build docs
+    # Windows, like CI: lumen-windows documents its real Win32 code only
+    # under cfg(windows); elsewhere it would show the unsupported stubs.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rust-toolchain.toml selects the toolchain.
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo doc --workspace --no-deps --locked
+      # rustdoc writes no top-level page: send the site root to the app crate.
+      - name: Add the root redirect
+        shell: pwsh
+        run: |
+          Set-Content -Path target/doc/index.html -Encoding utf8 -Value `
+            '<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=lumen/index.html"><link rel="canonical" href="lumen/index.html"><title>Lumen docs</title><a href="lumen/index.html">Lumen docs</a>'
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: target/doc
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -27,10 +27,12 @@ Written entirely in Rust and rendered on the GPU with [GPUI](https://gpui.rs).
 
 ---
 
-Press <kbd>Alt</kbd>+<kbd>Space</kbd> and start typing. Lumen finds your apps, every file on
-your NTFS drives *as you type*, Windows settings, notes and snippets, and answers questions
-inline: maths, unit and currency conversions, the weather, the time anywhere in the world,
-flight status, stock quotes, Wikipedia summaries and dictionary definitions.
+Press <kbd>Alt</kbd>+<kbd>Space</kbd> and start typing. Lumen finds your apps and games, every
+file on your NTFS drives *as you type*, Windows settings, notes and snippets, and answers
+questions inline: maths, unit and currency conversions, the weather, the time anywhere in the
+world, flight status, stock quotes, Wikipedia summaries, dictionary definitions and
+translations. It also keeps a clipboard history, runs timers and alarms, and opens your
+favourite sites with quicklinks.
 
 It is a native Win32 + DirectX 11 application with no Electron, no web view and no runtime to
 install: one self-contained `lumen.exe` that installs itself.
@@ -57,8 +59,8 @@ install: one self-contained `lumen.exe` that installs itself.
   Visual Studio Code) combined with *frecency*: what you use often and recently floats up.
 - **Speaks your language.** The whole interface and every keyword in the 24 official EU
   languages, picked from Windows, with English keywords always accepted.
-- **Local first.** No telemetry, no web-search fallback. Network features use free,
-  key-less public APIs and can each be turned off.
+- **Local first.** No telemetry, no web-search fallback. Network features use free public
+  services, a few with an optional key of your own, and can each be turned off.
 
 ## Features
 
@@ -70,10 +72,12 @@ install: one self-contained `lumen.exe` that installs itself.
 | **Games** installed with Steam, Epic Games, GOG, Ubisoft Connect, Battle.net, Riot, Rockstar Games and the Xbox app, with their own icon; `games` alone lists them all | `last of us`, `games` |
 | **Files and folders** on every fixed NTFS drive, with Images, Videos, Music sections | `invoice 2024`, `.psd` |
 | **Type and folder filters**: type a kind and press <kbd>Tab</kbd> to turn it into a tag | `pdf` <kbd>Tab</kbd> `report`, `/documents` <kbd>Tab</kbd> |
+| **Files by date**: only files modified today, yesterday, this or last week, month or year | `files from yesterday`, `pdf from last week` |
 | **File contents** through the Windows Search index | any word inside a document |
 | **Windows Settings**: ~1,000 pages and options from the Settings app's own index | `bluetooth`, `night light` |
 | **System commands**: lock, sleep, shut down, restart, sign out, empty Recycle Bin | `lock`, `empty bin` |
 | **URLs and paths** opened directly | `github.com`, `C:\Windows` |
+| **Quicklinks**: 15 built-in sites plus your own; <kbd>Tab</kbd> on a keyword makes it a tag | `google cats`, `youtube` <kbd>Tab</kbd> `lofi` |
 
 ### Instant answers
 
@@ -88,12 +92,19 @@ install: one self-contained `lumen.exe` that installs itself.
 | **Stocks**: price, change, the day's chart, ranges, volume and P/E | `AAPL`, `ENI.MI`, `stock apple` |
 | **Wikipedia** summary with picture and key facts from Wikidata | `wiki Bugatti Veyron`, `what is a quasar` |
 | **Dictionary** definitions from Wiktionary, in your language | `define house` |
+| **Translation** in a side panel, with MyMemory or your Azure AI Translator key | `translate to German` <kbd>Tab</kbd> `good morning` |
 
 ### Productivity
 
-- **Notes**: a floating Markdown editor with live formatting, opened with
-  <kbd>Alt</kbd>+<kbd>N</kbd> or from the launcher; notes are plain `.md` files, searchable
-  from Lumen, with a 30-day "recently deleted" list.
+- **Notes**: a floating Markdown editor with live formatting and a formatting toolbar,
+  opened with <kbd>Alt</kbd>+<kbd>N</kbd> or from the launcher; notes are plain `.md` files,
+  searchable from Lumen, with a 30-day "recently deleted" list.
+- **Clipboard history**: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> or `clipboard` lists the
+  text copied recently, grouped by day; <kbd>Enter</kbd> pastes it into the window that was in
+  front. Off by default; entries are stored encrypted for your Windows account (DPAPI),
+  content marked as private and password managers are never recorded.
+- **Timers, stopwatch and alarms** in a floating window (`timer 5 min pasta`,
+  `alarm 7pm gym`); they keep running with the window closed and survive a restart.
 - **Snippets**: save pieces of text or code, find them by name and copy them with
   <kbd>Enter</kbd>.
 - **Settings in the launcher**: every option of `config.toml` is editable in place, saved
@@ -101,6 +112,7 @@ install: one self-contained `lumen.exe` that installs itself.
 
 ### Windows integration
 
+- **Light and dark appearance**, following the Windows app mode or fixed in the settings.
 - **Self-installing**: one UAC prompt installs Lumen into `Program Files`, adds it to the
   Start menu and to *Settings → Apps*, and registers the index service.
 - **`Lumen Index` service**: reads the file tables as `LocalSystem` so the launcher itself
@@ -128,8 +140,9 @@ If the executable is identical to the installed one, it just starts the installe
 `lumen.exe --install` installs or updates explicitly.
 
 **Uninstall** from *Settings → Apps*, or run `lumen.exe --uninstall [--quiet]`. This removes
-the service, the program folder, the shortcut, the Apps entry, the autostart entry and the
-service logs. Your settings, notes and snippets in `%APPDATA%\Lumen` are kept.
+the service, the program folder, the shortcut, the Apps entry, the autostart entry and
+`%ProgramData%\Lumen` with its logs. Your settings, notes, snippets and timers in
+`%APPDATA%\Lumen` are kept.
 
 ## Usage
 
@@ -139,10 +152,13 @@ service logs. Your settings, notes and snippets in `%APPDATA%\Lumen` are kept.
 | <kbd>↑</kbd> <kbd>↓</kbd> / <kbd>Tab</kbd> | Move through the results |
 | <kbd>Enter</kbd> | Open the selected result |
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Secondary action: show a file in its folder, copy an answer |
-| <kbd>Tab</kbd> on a type or folder | Turn it into a search filter |
+| <kbd>Tab</kbd> on a type, folder, date, quicklink or translation | Turn it into a tag |
 | <kbd>Esc</kbd> | Clear the search, then hide the window |
 | <kbd>Alt</kbd>+<kbd>N</kbd> | Show or hide the notes window (configurable) |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | Show the clipboard history, when enabled (configurable) |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Del</kbd> | Delete the selected clipboard entry |
 
+The timers window has no shortcut by default; set one in `[timers] hotkey`.
 Shut down, restart and sign out ask for a second <kbd>Enter</kbd>. To quit Lumen, search
 *Quit Lumen* or use the tray icon.
 
@@ -153,6 +169,7 @@ change them is from the launcher: search **Settings** → **Lumen Settings**.
 
 ```toml
 language = "auto"           # "auto" = Windows display language, or "en", "it", "de", ...
+appearance = "system"       # "system" = like Windows apps; or "light", "dark"
 hotkey = "alt+space"        # e.g. "ctrl+space", "win+shift+k", "f13"
 max_results_per_section = 6
 hide_on_blur = true
@@ -168,6 +185,14 @@ city = "Roma"               # place used by a bare "weather"
 
 [notes]
 hotkey = "alt+n"
+
+[clipboard]
+enabled = false             # off by default
+retention = "7d"            # "30m", "8h", "7d" or "30d"
+
+[translate]
+azure_key = ""              # optional Azure AI Translator key (empty = MyMemory)
+azure_region = ""           # e.g. "westeurope"
 ```
 
 Every option, with its default, is documented in [`config.example.toml`](config.example.toml).
@@ -176,10 +201,11 @@ Every option, with its default, is documented in [`config.example.toml`](config.
 
 | Path | Contents |
 |---|---|
-| `%APPDATA%\Lumen` | `config.toml`, notes (`notes\*.md`), `snippets.json` |
-| `%LOCALAPPDATA%\Lumen` | frecency, window position, caches (exchange rates, Settings index) |
-| `%LOCALAPPDATA%\Lumen\logs` | `lumen.log`, `setup.log`, `install.log`, `uninstall.log` |
-| `%ProgramData%\Lumen\logs` | `index-service.log` |
+| `%APPDATA%\Lumen` | `config.toml`, notes (`notes\*.md`), `snippets.json`, `timers.json` |
+| `%LOCALAPPDATA%\Lumen` | frecency, window positions, caches (exchange rates, Settings index) |
+| `%LOCALAPPDATA%\Lumen\clipboard` | `history.bin`, the clipboard history, encrypted with DPAPI |
+| `%LOCALAPPDATA%\Lumen\logs` | `lumen.log` |
+| `%ProgramData%\Lumen\logs` | `index-service.log` and the logs of elevated runs: `setup.log`, `install.log`, `uninstall.log`, `index-helper.log` (admin-only folder) |
 
 Each start begins a new log and keeps the previous one as `*.old.log`.
 Set `RUST_LOG=debug` for more detail.
@@ -235,6 +261,23 @@ launcher over a local named pipe; the launcher verifies that the pipe's server i
 process. Without the service, Lumen falls back to an elevated helper (one UAC prompt), and
 then to a parallel folder walk.
 
+### Security model
+
+- **Least privilege.** The launcher never runs elevated; only the installer, the uninstaller,
+  the fallback index helper and the `LumenIndex` service do.
+- **Private pipe.** The service's pipe is readable only by the user Lumen was installed for,
+  accepts a limited number of clients, and clients connect without allowing impersonation.
+- **Admin-only folders.** The installation folder (from the shell's known folder, not the
+  `ProgramFiles` variable) and `%ProgramData%\Lumen\logs` are made admin-only before any
+  elevated process writes to them; elevated processes log there, never in the user's
+  `%LOCALAPPDATA%`.
+- **No DLL planting.** `lumen.exe` loads its DLLs from `System32` only.
+- **No remote paths.** Network (UNC), device and mapped network paths are never probed while
+  typing, nor followed from game launcher manifests, which are used only when owned by
+  `SYSTEM`, the administrators, `TrustedInstaller` or the current user.
+- **Strict URLs.** Only well-formed `http`/`https` addresses are opened; request URLs and
+  copied or translated text are kept out of the logs.
+
 ## Building from source
 
 ### Requirements
@@ -268,7 +311,9 @@ Tests that need the network or this machine's state are `#[ignore]`d; run them w
 ## Roadmap
 
 - [ ] Persist the file index on disk for an instant cold start
-- [ ] Clipboard history
+- [ ] Clipboard history for images and files, with pinned entries
+- [ ] Games installed with the EA app
+- [ ] API keys stored encrypted (DPAPI)
 - [ ] Extensions API
 - [ ] Open on the monitor under the cursor, with an opening animation
 
@@ -288,6 +333,8 @@ Lumen relies on these free services and datasets; thanks to everyone who maintai
 | Flight status (`flightstats = true`, default) | public [FlightStats](https://www.flightstats.com) pages | personal use only; their terms forbid automated access |
 | Stock quotes and charts | [Yahoo Finance](https://finance.yahoo.com) chart and search endpoints | personal use only; not a documented API |
 | P/E (optional key) | [Finnhub](https://finnhub.io) | your own free key, non-commercial use |
+| Translation | [MyMemory](https://mymemory.translated.net) | free, daily limit per IP address |
+| Translation (optional key) | [Azure AI Translator](https://azure.microsoft.com/products/ai-services/ai-translator) | your own key; free tier of 2 million characters a month |
 | US stock symbols | [Nasdaq Trader symbol directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs) | free |
 | Airline codes | [OpenFlights](https://openflights.org/data) | ODbL |
 | World map | [Natural Earth](https://www.naturalearthdata.com) | public domain |
