@@ -29,8 +29,9 @@ pub fn attribution() -> &'static str {
 
 /// A forecast is downloaded again when older than this.
 pub const FORECAST_MAX_AGE: Duration = Duration::from_mins(15);
-/// After a failed download (offline), wait this long before retrying.
-const RETRY_AFTER: Duration = Duration::from_mins(1);
+/// After a failed download (offline), wait this long before retrying:
+/// short, so that asking again soon after a passing failure works.
+const RETRY_AFTER: Duration = Duration::from_secs(10);
 /// Cached place names and forecasts kept in memory.
 const MAX_CACHED: usize = 200;
 

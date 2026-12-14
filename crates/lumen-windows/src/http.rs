@@ -23,14 +23,16 @@ use crate::com::win_err;
 const TIMEOUT_MS: i32 = 10_000;
 /// Answers larger than this are refused.
 const MAX_BODY: usize = 8 << 20;
-/// `WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE`.
-const DECOMPRESSION_ALL: u32 = 3;
+/// `WINHTTP_DECOMPRESSION_FLAG_GZIP`. Deflate is not asked: `WinHTTP`
+/// fails to read some deflate answers (Open-Meteo's zlib streams end
+/// `WinHttpReadData` with `E_ABORT`), while gzip is read everywhere.
+const DECOMPRESSION_GZIP: u32 = 1;
 
 /// Blocking HTTPS client on `WinHTTP`.
 ///
 /// All requests share one session, so `WinHTTP` keeps connections alive
 /// and reuses them: a new TLS connection costs 400–700 ms, a request on
-/// an open one ~150 ms. Answers are asked compressed (gzip, deflate).
+/// an open one ~150 ms. Answers are asked compressed (gzip).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WinHttpClient;
 
@@ -100,7 +102,7 @@ fn shared() -> Result<Arc<Shared>> {
         if let Err(err) = WinHttpSetOption(
             Some(session.0),
             WINHTTP_OPTION_DECOMPRESSION,
-            Some(&DECOMPRESSION_ALL.to_ne_bytes()),
+            Some(&DECOMPRESSION_GZIP.to_ne_bytes()),
         ) {
             log::warn!("WinHTTP decompression unavailable: {err}");
         }
@@ -306,6 +308,17 @@ mod tests {
         assert_eq!(article.title, "Bugatti Veyron");
         assert!(article.thumbnail.is_some());
         assert!(article.facts.iter().any(|f| f.value.ends_with(" kg")));
+    }
+
+    /// Asks the real Open-Meteo, whose deflate answers `WinHTTP` fails
+    /// to read: `cargo test -p lumen-windows open_meteo -- --ignored`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn open_meteo_answer_is_read() {
+        let url =
+            "https://geocoding-api.open-meteo.com/v1/search?name=caltagirone&count=1&format=json";
+        let body = WinHttpClient.get(url).expect("Open-Meteo answer");
+        assert!(body.starts_with(b"{"), "{}", String::from_utf8_lossy(&body));
     }
 
     /// Asks the real Wiktionaries: `cargo test -p lumen-windows wiktionary
