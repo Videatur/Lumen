@@ -162,6 +162,8 @@ fn run_tool(
     reason = "the startup wiring, read top to bottom"
 )]
 fn main() -> anyhow::Result<()> {
+    // Before anything loads a DLL by name: only from System32.
+    lumen_windows::harden_dll_search();
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some(HELPER_ARG) => return run_helper(&args),
@@ -318,6 +320,7 @@ fn main() -> anyhow::Result<()> {
                 tray,
             });
             cx.on_window_closed(state::on_window_closed).detach();
+            ui::refresh_theme(cx);
             state::load_system_settings(cx);
             forward_hotkey(hotkey_rx, cx);
             forward_notes_hotkey(notes_rx, cx);

@@ -12,6 +12,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::BufReader;
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -40,6 +41,7 @@ use crate::com::{ComGuard, display_name, take_co_string};
 use crate::elevation::{is_elevated, spawn_self_elevated};
 use crate::install;
 use crate::ntfs::NtfsVolume;
+use crate::secure::PIPE_CLIENT_QOS;
 use crate::service::{self, Connect};
 use crate::volumes::fixed_drives;
 use crate::{pipe, walk};
@@ -445,7 +447,10 @@ fn run_via_helper(shared: &Arc<Shared>) -> Result<()> {
         // SAFETY: `process` is a live process handle owned by this closure.
         unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), INFINITE) };
         if !watchdog_connected.load(Ordering::Acquire) {
-            let _ = OpenOptions::new().write(true).open(&watchdog_name);
+            let _ = OpenOptions::new()
+                .write(true)
+                .security_qos_flags(PIPE_CLIENT_QOS)
+                .open(&watchdog_name);
         }
     });
 
@@ -601,7 +606,10 @@ pub fn run_index_helper(pipe_name: &str, parent_pid: u32) -> Result<()> {
         is_elevated()
     );
 
+    // The launcher (not elevated) serves this pipe: it must not be able to
+    // act with this process's administrator rights.
     let out = OpenOptions::new()
+        .security_qos_flags(PIPE_CLIENT_QOS)
         .write(true)
         .open(pipe_name)
         .map_err(|e| Error::Platform(format!("cannot open {pipe_name}: {e}")))?;

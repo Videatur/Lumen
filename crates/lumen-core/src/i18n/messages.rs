@@ -305,6 +305,12 @@ pub struct SettingsText {
     pub off: &'static str,
     /// The `"auto"` language: the one of Windows.
     pub language_auto: &'static str,
+    /// The light or dark look of the windows (option name).
+    pub appearance: &'static str,
+    /// The `"system"` appearance: the one of Windows apps.
+    pub appearance_system: &'static str,
+    pub appearance_light: &'static str,
+    pub appearance_dark: &'static str,
     pub mode_auto: &'static str,
     pub mode_walk: &'static str,
     /// Empty `scopes`.

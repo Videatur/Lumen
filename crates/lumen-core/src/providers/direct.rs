@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::Provider;
 use crate::matcher::Query;
-use crate::util::as_url;
+use crate::util::{as_url, is_remote_path};
 use crate::{Action, ItemKind, SearchItem, i18n};
 
 /// Just below the inline answers (calculator, weather): a literal URL or
@@ -37,6 +37,20 @@ impl Provider for DirectProvider {
         }
 
         let path = Path::new(query.text);
+        if is_remote_path(query.text) {
+            // Offered without checking it exists: reading a network path
+            // would already send the user's credentials to its server.
+            out.push(SearchItem {
+                id: format!("path:{}", path.display()),
+                title: path.display().to_string(),
+                subtitle: i18n::t().open_folder.to_owned(),
+                kind: ItemKind::Folder,
+                action: Action::OpenPath(path.to_owned()),
+                secondary_action: None,
+                score: DIRECT_SCORE,
+            });
+            return;
+        }
         if path.is_absolute() && path.exists() {
             let is_dir = path.is_dir();
             out.push(SearchItem {
@@ -64,6 +78,18 @@ impl Provider for DirectProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn network_paths_are_offered_without_being_read() {
+        let mut out = Vec::new();
+        let text = r"\\192.0.2.1\share";
+        DirectProvider.search(&Query::parse(text).unwrap(), &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].kind, ItemKind::Folder);
+        assert!(out[0].icon_source().is_none());
+        assert!(out[0].preview_path().is_none());
+        assert!(out[0].preview_source().is_none());
+    }
 
     #[test]
     fn opens_existing_paths_and_urls() {

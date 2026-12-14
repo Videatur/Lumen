@@ -327,6 +327,7 @@ pub fn toggle(cx: &mut App) {
 
 /// Shows the window on `target`.
 pub fn open(target: Target, cx: &mut App) {
+    super::refresh_theme(cx);
     let timers = state_mut(cx);
     if timers.opening {
         // A ring wins over a page asked for at the same time.
@@ -1493,7 +1494,7 @@ fn switch(id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<gpui::Div>
         .flex()
         .items_center()
         .when(on, |d| d.justify_end().bg(theme::accent()))
-        .when(!on, |d| d.justify_start().bg(theme::icon_background()))
+        .when(!on, |d| d.justify_start().bg(theme::switch_off()))
         .rounded_full()
         .cursor_pointer()
         .child(div().size(px(16.)).rounded_full().bg(if on {

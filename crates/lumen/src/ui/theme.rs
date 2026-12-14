@@ -1,4 +1,7 @@
-//! Colours and metrics of the launcher (dark, Windows 11-like).
+//! Colours and metrics of Lumen's windows: dark or light (see
+//! [`set_light`]), both a veil over the blurred desktop like Raycast.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{Rgba, rgb, rgba};
 
@@ -42,63 +45,116 @@ pub const FONT_FAMILY: &str = "Segoe UI";
 /// Monospace font of the snippet code (installed with every Windows).
 pub const CODE_FONT_FAMILY: &str = "Consolas";
 
+/// Whether the windows are light (see [`set_light`]).
+static LIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Switches every colour below to the light or the dark palette. The
+/// windows pick it up at their next paint.
+pub fn set_light(light: bool) {
+    LIGHT.store(light, Ordering::Relaxed);
+}
+
+/// Whether the light palette is in use.
+pub fn is_light() -> bool {
+    LIGHT.load(Ordering::Relaxed)
+}
+
+/// `light` with the light palette, `dark` with the dark one.
+fn pick<T>(light: T, dark: T) -> T {
+    if is_light() { light } else { dark }
+}
+
+/// Veil over the raw blur, like Raycast for Windows: dark, the blurred
+/// wallpaper keeps its colours, darkened to ~35%; light, it is washed
+/// to a near-white that still shows its tint.
 pub fn background() -> Rgba {
-    rgba(0x1c_1c_1c_e8)
+    pick(rgba(0xf4_f4_f6_bb), rgba(0x0a_0a_0e_a6))
 }
 
 pub fn divider() -> Rgba {
-    rgba(0xff_ff_ff_14)
+    pick(rgba(0x00_00_00_14), rgba(0xff_ff_ff_14))
 }
 
 pub fn text() -> Rgba {
-    rgb(0xf3_f3_f3)
+    pick(rgb(0x1c_1c_1e), rgb(0xf3_f3_f3))
 }
 
 pub fn muted() -> Rgba {
-    rgb(0x9a_9a_9a)
+    pick(rgb(0x6b_6b_70), rgb(0x9a_9a_9a))
 }
 
 pub fn accent() -> Rgba {
-    rgb(0x4c_c2_ff)
+    pick(rgb(0x00_67_c0), rgb(0x4c_c2_ff))
 }
 
 pub fn warning() -> Rgba {
-    rgb(0xff_b8_4d)
+    pick(rgb(0xb2_5e_00), rgb(0xff_b8_4d))
 }
 
+/// Something that went well (a flight on time).
+pub fn positive() -> Rgba {
+    pick(rgb(0x1a_8f_3a), rgb(0x004c_d964))
+}
+
+/// Something that went wrong (a cancelled flight).
+pub fn negative() -> Rgba {
+    pick(rgb(0xd7_00_15), rgb(0xff_5f_57))
+}
+
+/// The selected row: a neutral highlight, not the accent.
 pub fn selected() -> Rgba {
-    rgba(0x4c_c2_ff_33)
+    pick(rgba(0x00_00_00_14), rgba(0xff_ff_ff_1f))
 }
 
 pub fn hover() -> Rgba {
-    rgba(0xff_ff_ff_0f)
+    pick(rgba(0x00_00_00_0b), rgba(0xff_ff_ff_0f))
 }
 
 pub fn icon_background() -> Rgba {
-    rgba(0xff_ff_ff_1a)
+    pick(rgba(0x00_00_00_0f), rgba(0xff_ff_ff_1a))
+}
+
+/// The track of a switch that is off.
+pub fn switch_off() -> Rgba {
+    pick(rgba(0x00_00_00_26), rgba(0xff_ff_ff_1a))
+}
+
+/// The knob of a switch.
+pub fn switch_knob() -> Rgba {
+    pick(rgb(0xff_ff_ff), rgb(0xf3_f3_f3))
 }
 
 /// Text of Markdown quotes in notes.
 pub fn quote() -> Rgba {
-    rgb(0xc4_c4_c4)
+    pick(rgb(0x4a_4a_4f), rgb(0xc4_c4_c4))
 }
 
 /// Behind inline code and code blocks in notes.
 pub fn code_background() -> Rgba {
-    rgba(0xff_ff_ff_12)
+    pick(rgba(0x00_00_00_0d), rgba(0xff_ff_ff_12))
 }
 
 /// Text drawn on an accent fill (a ticked task box).
 pub fn on_accent() -> Rgba {
-    rgb(0x10_10_10)
+    pick(rgb(0xff_ff_ff), rgb(0x10_10_10))
 }
 
 /// The bar left of a quote.
 pub fn quote_bar() -> Rgba {
-    rgba(0xff_ff_ff_40)
+    pick(rgba(0x00_00_00_40), rgba(0xff_ff_ff_40))
 }
 
 /// A horizontal rule.
 pub fn rule() -> Rgba {
-    rgba(0xff_ff_ff_2a)
+    pick(rgba(0x00_00_00_26), rgba(0xff_ff_ff_2a))
+}
+
+/// A guide line on a chart (a stock's previous close).
+pub fn chart_guide() -> Rgba {
+    pick(rgba(0x00_00_00_59), rgba(0xff_ff_ff_55))
+}
+
+/// The volume bars under a stock chart.
+pub fn chart_volume() -> Rgba {
+    pick(rgba(0x00_00_00_33), rgba(0xff_ff_ff_40))
 }

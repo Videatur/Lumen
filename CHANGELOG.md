@@ -5,6 +5,40 @@ All notable changes to Lumen are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-14
+
+### Added
+
+- **Light mode**: a new *Appearance* option in *Settings → General* (`appearance` in
+  `config.toml`): `System` (the default) follows the Windows app mode, or `Light` / `Dark`.
+  It applies live to the launcher, notes and timers windows, the flight map and the stock
+  chart.
+
+### Changed
+
+- New Raycast-like look: the launcher is a veil over the blurred desktop (about 65 % dark in
+  the dark theme) and the selected row is a neutral translucent highlight instead of the
+  accent colour.
+
+### Security
+
+- The `%ProgramData%\Lumen\logs` folder of the index service is made admin-only before it is
+  written to, so a folder created beforehand by an ordinary user cannot redirect the log
+  rotation (done as `SYSTEM`) to another file.
+- Elevated processes (setup, uninstall, index helper) now log to
+  `%ProgramData%\Lumen\logs` instead of `%LOCALAPPDATA%`, which any program of the user
+  can change.
+- The uninstaller no longer copies itself to `%TEMP%` to run elevated: it runs from the
+  installation folder and renames its own executable aside, deleted at the next restart.
+- `lumen.exe` loads its DLLs from `System32` only, so a DLL placed next to it (in
+  `Downloads`, say) never runs as administrator.
+- The installation folder comes from the shell's known folder, not from the `ProgramFiles`
+  environment variable, which a user can redefine; it is made admin-only before the
+  service is pointed at it.
+- The index service's pipe is readable only by the user the installation was made for, and
+  the elevated helper and launcher open pipes without allowing the server to impersonate
+  them.
+
 ## [0.3.1]
 
 ### Changed
@@ -105,8 +139,9 @@ First public release.
   previous kept as `*.old.log`.
 - CI workflow running `cargo fmt`, `cargo clippy` (pedantic) and `cargo test`.
 
-[Unreleased]: https://github.com/Videatur/Lumen/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Videatur/Lumen/compare/v0.3.2...HEAD
 [0.1.0]: https://github.com/Videatur/Lumen/releases/tag/v0.1.0
 [0.2.0]: https://github.com/Videatur/Lumen/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Videatur/Lumen/releases/tag/v0.3.0
 [0.3.1]: https://github.com/Videatur/Lumen/releases/tag/v0.3.1
+[0.3.2]: https://github.com/Videatur/Lumen/releases/tag/v0.3.2

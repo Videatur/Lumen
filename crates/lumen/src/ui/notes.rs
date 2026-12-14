@@ -101,6 +101,7 @@ pub fn toggle(cx: &mut App) {
 
 /// Shows the notes window on `target`.
 pub fn open(target: Target, cx: &mut App) {
+    super::refresh_theme(cx);
     let notes = &mut cx.global_mut::<AppState>().notes;
     if notes.opening {
         notes.pending = Some(target);

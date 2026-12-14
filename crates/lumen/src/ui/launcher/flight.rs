@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, Context, PathBuilder, Rgba, SharedString, Window, canvas, div, point,
-    prelude::*, px, rgb, rgba, size,
+    prelude::*, px, rgba, size,
 };
 use lumen_core::flight::{self, Endpoint, Flight, FlightCode, LatLon, Lookup, Tone, geo};
 use lumen_core::{ItemKind, i18n};
@@ -140,9 +140,9 @@ impl Launcher {
 
 fn tone_color(tone: Tone) -> Rgba {
     match tone {
-        Tone::Good => rgb(0x004c_d964),
+        Tone::Good => theme::positive(),
         Tone::Warning => theme::warning(),
-        Tone::Bad => rgb(0x00ff_5f57),
+        Tone::Bad => theme::negative(),
         Tone::Neutral => theme::muted(),
     }
 }
@@ -408,13 +408,48 @@ impl View {
     }
 }
 
-const OCEAN: u32 = 0x16_22_30_ff;
-const LAND: u32 = 0x2c_3a_48_ff;
-const ROUTE: u32 = 0xff_9f_0a_ff;
-/// The course ahead when the destination is unknown.
-const AHEAD: u32 = 0xff_9f_0a_80;
-/// The path flown so far.
-const FLOWN: u32 = 0xff_ff_ff_b3;
+/// The colours of the map (`0xRRGGBBAA`), for the light or dark palette.
+struct MapColors {
+    ocean: u32,
+    land: u32,
+    route: u32,
+    /// The course ahead when the destination is unknown.
+    ahead: u32,
+    /// The path flown so far.
+    flown: u32,
+    /// The ring and the centre of an airport.
+    airport: [u32; 2],
+    aircraft: u32,
+}
+
+impl MapColors {
+    const DARK: Self = Self {
+        ocean: 0x16_22_30_ff,
+        land: 0x2c_3a_48_ff,
+        route: 0xff_9f_0a_ff,
+        ahead: 0xff_9f_0a_80,
+        flown: 0xff_ff_ff_b3,
+        airport: [0x1c_1c_1c_ff, 0xf3_f3_f3_ff],
+        aircraft: 0xff_ff_ff_ff,
+    };
+    const LIGHT: Self = Self {
+        ocean: 0xdc_e6_f0_ff,
+        land: 0xc0_cc_d8_ff,
+        route: 0xe0_7a_00_ff,
+        ahead: 0xe0_7a_00_80,
+        flown: 0x1c_1c_1e_99,
+        airport: [0x1c_1c_1e_ff, 0xff_ff_ff_ff],
+        aircraft: 0x1c_1c_1e_ff,
+    };
+
+    fn current() -> &'static Self {
+        if theme::is_light() {
+            &Self::LIGHT
+        } else {
+            &Self::DARK
+        }
+    }
+}
 /// Length of the course drawn ahead of an aircraft without destination.
 const AHEAD_KM: f64 = 800.0;
 
@@ -480,16 +515,17 @@ fn render_map(f: &Flight, now: flight::Timestamp) -> AnyElement {
             .text_color(theme::text())
             .child(e.city.clone())
     });
+    let colors = MapColors::current();
     let paint = move |bounds: Bounds<gpui::Pixels>, (): (), window: &mut Window, _: &mut App| {
         let origin = bounds.origin;
         let at = |(x, y): (f32, f32)| point(origin.x + px(x), origin.y + px(y));
-        window.paint_quad(gpui::fill(bounds, rgba(OCEAN)));
-        paint_land(view, origin, window);
+        window.paint_quad(gpui::fill(bounds, rgba(colors.ocean)));
+        paint_land(view, origin, colors.land, window);
         // The route, the course ahead and the path flown.
         for (line, width, color) in [
-            (&arc, 2., ROUTE),
-            (&ahead, 1.5, AHEAD),
-            (&flown, 1.5, FLOWN),
+            (&arc, 2., colors.route),
+            (&ahead, 1.5, colors.ahead),
+            (&flown, 1.5, colors.flown),
         ] {
             if let Some(path) = polyline(line, width, view, at) {
                 window.paint_path(path, rgba(color));
@@ -498,7 +534,7 @@ fn render_map(f: &Flight, now: flight::Timestamp) -> AnyElement {
         // The airports.
         for &p in &dots {
             let (x, y) = view.project(p);
-            for (r, color) in [(4.5_f32, 0x1c_1c_1c_ff_u32), (3.0, 0xf3_f3_f3_ff)] {
+            for (r, color) in [(4.5_f32, colors.airport[0]), (3.0, colors.airport[1])] {
                 window.paint_quad(
                     gpui::fill(
                         Bounds::new(at((x - r, y - r)), size(px(2. * r), px(2. * r))),
@@ -528,7 +564,7 @@ fn render_map(f: &Flight, now: flight::Timestamp) -> AnyElement {
             }
             plane.close();
             if let Ok(path) = plane.build() {
-                window.paint_path(path, rgb(0xff_ff_ff));
+                window.paint_path(path, rgba(colors.aircraft));
             }
         }
     };
@@ -544,7 +580,7 @@ fn render_map(f: &Flight, now: flight::Timestamp) -> AnyElement {
 }
 
 /// The land, repeated around the date line when it is in view.
-fn paint_land(view: View, origin: gpui::Point<gpui::Pixels>, window: &mut Window) {
+fn paint_land(view: View, origin: gpui::Point<gpui::Pixels>, land: u32, window: &mut Window) {
     let at = |(x, y): (f32, f32)| point(origin.x + px(x), origin.y + px(y));
     let span = view.half_lon_span() + 30.0;
     for shift in [-360.0, 0.0, 360.0] {
@@ -572,7 +608,7 @@ fn paint_land(view: View, origin: gpui::Point<gpui::Pixels>, window: &mut Window
             }
             path.close();
             if let Ok(path) = path.build() {
-                window.paint_path(path, rgba(LAND));
+                window.paint_path(path, rgba(land));
             }
         }
     }

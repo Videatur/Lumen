@@ -81,6 +81,8 @@ pub fn show_settings(cx: &mut App) {
 }
 
 pub fn open_launcher(cx: &mut App) {
+    // Windows may have switched between light and dark since last time.
+    refresh_theme(cx);
     let state = cx.global_mut::<AppState>();
     state.opening = true;
     state.details.clear();
@@ -137,6 +139,18 @@ pub fn open_launcher(cx: &mut App) {
     .detach();
     state::refresh_apps(cx);
     state::refresh_rates(cx);
+}
+
+/// Picks the light or dark palette from `appearance` (for `"system"`, the
+/// theme Windows gives apps) and repaints the open windows if it changed.
+pub fn refresh_theme(cx: &mut App) {
+    let appearance = cx.global::<AppState>().config.appearance;
+    let light = appearance.is_light(lumen_windows::system_uses_light_theme());
+    if light != theme::is_light() {
+        log::info!("{} theme", if light { "light" } else { "dark" });
+        theme::set_light(light);
+        cx.refresh_windows();
+    }
 }
 
 /// The raw `HWND` of `window`, if it has one.

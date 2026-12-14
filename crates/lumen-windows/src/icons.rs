@@ -4,9 +4,12 @@
 //! executables on disk.
 
 use std::ffi::c_void;
+use std::io::Read as _;
+use std::path::Path;
 
 use lumen_core::Result;
 use lumen_core::platform::{IconImage, IconLoader};
+use lumen_core::util::is_remote_path;
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
@@ -38,8 +41,79 @@ impl IconLoader for ShellIconLoader {
     }
 }
 
+/// Kinds of file whose icon or thumbnail the shell takes from a path
+/// written inside them, possibly on a server: always shown with a
+/// generic glyph.
+const UNTRUSTED_EXTENSIONS: [&str; 3] = ["library-ms", "searchconnector-ms", "scf"];
+/// Largest `.url` file read to find its icon.
+const MAX_URL_FILE: u64 = 64 * 1024;
+
+/// False if drawing `source` would make the shell read a network path,
+/// which sends the user's NTLM credentials to that server: a `\\server`
+/// path, or a shortcut (`.lnk`, `.url`) whose icon or target is one, as a
+/// downloaded file can be made to do. COM must be initialised.
+fn safe_to_draw(source: &str) -> bool {
+    if is_remote_path(source) {
+        return false;
+    }
+    let path = Path::new(source);
+    let Some(extension) = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+    else {
+        return true;
+    };
+    match extension.as_str() {
+        e if UNTRUSTED_EXTENSIONS.contains(&e) => false,
+        "lnk" => crate::inspect::shortcut_paths(path)
+            .is_some_and(|(target, icon)| !is_remote_path(&target) && !is_remote_path(&icon)),
+        "url" => url_file_is_local(path),
+        _ => true,
+    }
+}
+
+/// True if an Internet shortcut names no network path as its icon or
+/// as a `file:` address.
+fn url_file_is_local(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut text = Vec::new();
+    if file.take(MAX_URL_FILE).read_to_end(&mut text).is_err() {
+        return false;
+    }
+    String::from_utf8_lossy(&text).lines().all(|line| {
+        let Some((key, value)) = line.split_once('=') else {
+            return true;
+        };
+        let value = value.trim().trim_matches('"');
+        let key = key.trim();
+        if key.eq_ignore_ascii_case("IconFile") {
+            return !is_remote_path(value) && !remote_file_url(value);
+        }
+        if key.eq_ignore_ascii_case("URL") {
+            return !remote_file_url(value);
+        }
+        true
+    })
+}
+
+/// `file://server/…` (a `file:` URL with a host) or `file:\\server`.
+fn remote_file_url(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.strip_prefix("file:").is_some_and(|rest| {
+        let rest = rest.replace('\\', "/");
+        rest.strip_prefix("//")
+            .is_some_and(|host| !host.is_empty() && !host.starts_with('/'))
+    })
+}
+
 fn shell_image(source: &str, size: u32, flags: SIIGBF) -> Result<Option<IconImage>> {
     let _com = ComGuard::apartment()?;
+    if !safe_to_draw(source) {
+        return Ok(None);
+    }
     let size = size.clamp(16, MAX_SIZE);
     // SAFETY: COM is initialised on this thread; the path is a valid
     // NUL-terminated wide string that outlives the call.
@@ -163,6 +237,29 @@ fn straighten_alpha(bgra: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_urls_with_a_host_are_remote() {
+        assert!(remote_file_url("file://attacker.example/share/x.ico"));
+        assert!(remote_file_url(r"file:\\attacker\share\x.ico"));
+        assert!(!remote_file_url("file:///C:/Windows/x.ico"));
+        assert!(!remote_file_url("https://example.com/"));
+    }
+
+    #[test]
+    fn network_icons_are_not_drawn() {
+        let dir = std::env::temp_dir().join(format!("lumen-icons-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("bad.url");
+        std::fs::write(&bad, "[InternetShortcut]\r\nURL=https://example.com/\r\nIconFile=\\\\192.0.2.1\\x\\i.ico\r\nIconIndex=0\r\n").unwrap();
+        let good = dir.join("good.url");
+        std::fs::write(&good, "[InternetShortcut]\r\nURL=https://example.com/\r\n").unwrap();
+        assert!(!url_file_is_local(&bad));
+        assert!(url_file_is_local(&good));
+        assert!(!safe_to_draw(r"\\192.0.2.1\share\a.png"));
+        assert!(!safe_to_draw(r"C:\x\evil.library-ms"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn opaque_when_alpha_is_missing() {

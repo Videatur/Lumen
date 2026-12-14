@@ -143,6 +143,11 @@ pub fn local_time_of(unix_seconds: i64) -> Option<lumen_core::preview::LocalTime
 /// Nothing to do: only Windows draws the frame this removes.
 pub fn remove_window_frame(_hwnd: isize, _origin: Option<(i32, i32)>) {}
 
+/// No Windows app theme to follow: dark.
+pub fn system_uses_light_theme() -> bool {
+    false
+}
+
 /// Never called: only the Windows window reports drags.
 pub fn on_window_moved(_callback: fn(i32, i32)) {}
 
@@ -220,6 +225,12 @@ pub fn run_uninstall(_: &[String]) -> Result<()> {
 }
 
 pub fn run_service() -> Result<()> {
+    Err(Error::Unsupported(WHY))
+}
+
+pub fn harden_dll_search() {}
+
+pub fn service_log_dir() -> Result<std::path::PathBuf> {
     Err(Error::Unsupported(WHY))
 }
 

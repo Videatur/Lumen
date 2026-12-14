@@ -1,5 +1,6 @@
 //! Logging to `%LOCALAPPDATA%\Lumen\logs\<name>.log` (plus stderr); the
-//! index service logs to `%ProgramData%\Lumen\logs`.
+//! index service and elevated processes log to `%ProgramData%\Lumen\logs`
+//! (admin-only).
 //!
 //! Each start truncates the log; the previous run is kept as
 //! `<name>.old.log`. The level comes from `RUST_LOG` (default `info`;
@@ -45,16 +46,32 @@ fn open_log(dir: Option<PathBuf>, name: &str) -> Option<(PathBuf, File)> {
     Some((path, file))
 }
 
-/// Initialises the global logger; returns the log file's path.
+/// Initialises the global logger; returns the log file's path. An
+/// elevated process (setup, uninstall, index helper) logs to the
+/// admin-only folder of the service instead: renaming and creating files
+/// as administrator in `%LOCALAPPDATA%`, which any program of the user can
+/// change, could be redirected to any file of the system.
 pub fn init(name: &str) -> Option<PathBuf> {
+    if lumen_windows::is_elevated() {
+        return init_service(name);
+    }
     init_in(Config::log_dir(), name)
 }
 
-/// Like [`init`], for the index service: it runs as `SYSTEM`, whose
-/// profile is out of sight, so it logs to `%ProgramData%\Lumen\logs`.
+/// Like [`init`], for the index service (`SYSTEM`, whose profile is out of
+/// sight) and elevated processes: logs to `%ProgramData%\Lumen\logs`.
+/// The folder is made admin-only first: one an ordinary user created
+/// could redirect the log's rename and creation, done as `SYSTEM`, to any
+/// file. If that fails, the service logs nowhere.
 pub fn init_service(name: &str) -> Option<PathBuf> {
-    let dir = std::env::var_os("ProgramData").map(|d| PathBuf::from(d).join("Lumen").join("logs"));
-    init_in(dir, name)
+    match lumen_windows::service_log_dir() {
+        Ok(dir) => init_in(Some(dir), name),
+        Err(err) => {
+            let path = init_in(None, name);
+            log::error!("no log file: {err}");
+            path
+        }
+    }
 }
 
 fn init_in(dir: Option<PathBuf>, name: &str) -> Option<PathBuf> {

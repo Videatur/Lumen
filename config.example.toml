@@ -5,6 +5,7 @@
 # Saving from there keeps the comments of this file.
 
 language = "auto"           # "auto" = Windows display language; or "en", "it", "de", "fr", ... (24 EU languages)
+appearance = "system"       # "system" = light or dark like Windows apps; or "light", "dark"
 hotkey = "alt+space"        # e.g. "ctrl+space", "win+shift+k", "f13"
 max_results_per_section = 6
 hide_on_blur = true         # hide the launcher when it loses focus

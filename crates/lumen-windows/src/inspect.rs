@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use lumen_core::Result;
 use lumen_core::platform::FileInspector;
 use lumen_core::preview::{FileDetails, LocalTime};
+use lumen_core::util::is_remote_path;
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_FLAGS_AND_ATTRIBUTES, GetFileAttributesExW,
@@ -19,7 +20,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Shell::{
-    IShellLinkW, SHFILEINFOW, SHGFI_TYPENAME, SHGetFileInfoW, ShellLink,
+    IShellLinkW, SHFILEINFOW, SHGFI_TYPENAME, SHGetFileInfoW, SLGP_RAWPATH, ShellLink,
 };
 use windows::core::{HSTRING, Interface as _, w};
 
@@ -191,22 +192,41 @@ fn file_version(path: &HSTRING) -> Option<String> {
     )
 }
 
-/// The file a `.lnk` shortcut points to, if it still exists.
-fn shortcut_target(path: &Path) -> Option<PathBuf> {
-    // SAFETY: COM is initialised on this thread (caller); the buffer is
-    // writable and its length is passed along.
+/// The target and the icon file of a `.lnk` shortcut, as written in it
+/// (nothing is resolved or read but the shortcut itself). COM must be
+/// initialised on this thread.
+pub(crate) fn shortcut_paths(path: &Path) -> Option<(String, String)> {
+    let text = |buffer: &[u16]| {
+        let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+        String::from_utf16_lossy(&buffer[..len])
+    };
+    // SAFETY: COM is initialised on this thread (caller); the buffers are
+    // writable and their lengths are passed along.
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         link.cast::<IPersistFile>()
             .ok()?
             .Load(&HSTRING::from(path), STGM_READ)
             .ok()?;
-        let mut buffer = [0u16; 1024];
-        link.GetPath(&mut buffer, std::ptr::null_mut(), 0).ok()?;
-        let len = buffer.iter().position(|&c| c == 0)?;
-        let target = PathBuf::from(String::from_utf16_lossy(&buffer[..len]));
-        (!target.as_os_str().is_empty() && target.exists()).then_some(target)
+        let mut target = [0u16; 1024];
+        // SLGP_RAWPATH: as stored, without resolving anything.
+        let _ = link.GetPath(&mut target, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32);
+        let mut icon = [0u16; 1024];
+        let mut index = 0i32;
+        let _ = link.GetIconLocation(&mut icon, &raw mut index);
+        Some((text(&target), text(&icon)))
     }
+}
+
+/// The file a `.lnk` shortcut points to, if it still exists. A target on
+/// the network is not looked at (see [`is_remote_path`]).
+fn shortcut_target(path: &Path) -> Option<PathBuf> {
+    let (target, _) = shortcut_paths(path)?;
+    if target.is_empty() || is_remote_path(&target) {
+        return None;
+    }
+    let target = PathBuf::from(target);
+    target.exists().then_some(target)
 }
 
 #[cfg(test)]

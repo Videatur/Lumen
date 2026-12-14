@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crate::config::{Config, IndexMode};
+use crate::config::{Appearance, Config, IndexMode};
 use crate::file_filter::FileKind;
 use crate::hotkey::Hotkey;
 use crate::i18n::{self, Lang};
@@ -118,6 +118,8 @@ impl Invalid {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Setting {
     Language,
+    /// Light or dark windows.
+    Appearance,
     Hotkey,
     MaxResultsPerSection,
     HideOnBlur,
@@ -176,8 +178,9 @@ pub const LIST_SEPARATOR: &str = "; ";
 
 impl Setting {
     /// In the order of the view, grouped.
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 48] = [
         Self::Language,
+        Self::Appearance,
         Self::Hotkey,
         Self::HideOnBlur,
         Self::LaunchAtStartup,
@@ -231,6 +234,7 @@ impl Setting {
     pub const fn key(self) -> &'static str {
         match self {
             Self::Language => "language",
+            Self::Appearance => "appearance",
             Self::Hotkey => "hotkey",
             Self::MaxResultsPerSection => "max_results_per_section",
             Self::HideOnBlur => "hide_on_blur",
@@ -284,6 +288,7 @@ impl Setting {
     pub const fn group(self) -> Group {
         match self {
             Self::Language
+            | Self::Appearance
             | Self::Hotkey
             | Self::MaxResultsPerSection
             | Self::HideOnBlur
@@ -362,7 +367,7 @@ impl Setting {
             | Self::ExcludeSystemFolders
             | Self::ExcludeProgramFiles
             | Self::ExcludeDevFolders => Kind::Toggle,
-            Self::Language | Self::FilesMode | Self::TimersSound => Kind::Choice,
+            Self::Language | Self::Appearance | Self::FilesMode | Self::TimersSound => Kind::Choice,
             Self::Hotkey
             | Self::NotesHotkey
             | Self::TimersHotkey
@@ -427,6 +432,7 @@ impl Setting {
         let s = &i18n::t().settings;
         match self {
             Self::Language => s.language,
+            Self::Appearance => s.appearance,
             Self::Hotkey => s.hotkey,
             Self::MaxResultsPerSection => s.max_results_per_section,
             Self::HideOnBlur => s.hide_on_blur,
@@ -590,6 +596,12 @@ impl Setting {
                 Some(lang) => lang.messages().name.to_owned(),
                 None => s.language_auto.to_owned(),
             },
+            Self::Appearance => match config.appearance {
+                Appearance::System => s.appearance_system,
+                Appearance::Light => s.appearance_light,
+                Appearance::Dark => s.appearance_dark,
+            }
+            .to_owned(),
             Self::FilesMode => match config.file_search.mode {
                 IndexMode::Auto => s.mode_auto,
                 IndexMode::Walk => s.mode_walk,
@@ -667,6 +679,11 @@ impl Setting {
                             .map_or(0, |i| i + 1);
                         let next = cycle(current, codes.len(), forward);
                         codes[next].clone_into(&mut config.language);
+                    }
+                    Self::Appearance => {
+                        let all = Appearance::ALL;
+                        let current = all.iter().position(|a| *a == config.appearance);
+                        config.appearance = all[cycle(current.unwrap_or(0), all.len(), forward)];
                     }
                     Self::TimersSound => {
                         let sounds = crate::timers::SOUNDS;
@@ -876,6 +893,16 @@ mod tests {
 
         Setting::FilesMode.step(&mut config, true);
         assert_eq!(config.file_search.mode, IndexMode::Walk);
+
+        assert_eq!(Setting::Appearance.display(&config), "Sistema");
+        assert!(Setting::Appearance.step(&mut config, true));
+        assert_eq!(config.appearance, Appearance::Light);
+        assert_eq!(Setting::Appearance.display(&config), "Chiaro");
+        Setting::Appearance.step(&mut config, false);
+        Setting::Appearance.step(&mut config, false);
+        assert_eq!(config.appearance, Appearance::Dark);
+        assert_eq!(Setting::Appearance.display(&config), "Scuro");
+        assert!(!Setting::Appearance.needs_restart());
     }
 
     #[test]

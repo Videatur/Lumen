@@ -28,8 +28,23 @@ const VOLUME_HEIGHT: f32 = 16.0;
 /// Seconds per chart point (5-minute bars).
 const BAR_SECS: i64 = 300;
 
-const UP: u32 = 0x30_d1_58;
-const DOWN: u32 = 0xff_45_3a;
+/// A rising stock (`0xRRGGBB`), darker on the light palette for contrast.
+fn up() -> u32 {
+    if theme::is_light() {
+        0x24_8a_3d
+    } else {
+        0x30_d1_58
+    }
+}
+
+/// A falling stock (`0xRRGGBB`).
+fn down() -> u32 {
+    if theme::is_light() {
+        0xd7_00_15
+    } else {
+        0xff_45_3a
+    }
+}
 
 impl Launcher {
     /// Reads the quote asked for, downloading it on a background thread
@@ -139,7 +154,7 @@ impl Launcher {
 }
 
 fn trend_color(q: &Quote) -> Rgba {
-    gpui::rgb(if q.is_up() { UP } else { DOWN })
+    gpui::rgb(if q.is_up() { up() } else { down() })
 }
 
 fn with_alpha(color: u32, alpha: u8) -> Rgba {
@@ -381,7 +396,7 @@ fn render_chart(q: &Quote) -> AnyElement {
     let Some(frame) = Frame::fit(q) else {
         return div().h(px(12.)).into_any_element();
     };
-    let color = if q.is_up() { UP } else { DOWN };
+    let color = if q.is_up() { up() } else { down() };
     let chart = Chart {
         frame,
         color,
@@ -497,7 +512,7 @@ fn paint_chart(chart: &Chart, origin: gpui::Point<gpui::Pixels>, window: &mut Wi
         while x < CHART_WIDTH {
             window.paint_quad(gpui::fill(
                 Bounds::new(at(x, y), size(px(4.), px(1.))),
-                rgba(0xff_ff_ff_55),
+                theme::chart_guide(),
             ));
             x += 8.0;
         }
@@ -512,7 +527,7 @@ fn paint_chart(chart: &Chart, origin: gpui::Point<gpui::Pixels>, window: &mut Wi
             let top = CHART_HEIGHT + 22.0 + VOLUME_HEIGHT - h;
             window.paint_quad(gpui::fill(
                 Bounds::new(at(frame.x(t), top), size(px(bar), px(h.max(0.5)))),
-                rgba(0xff_ff_ff_40),
+                theme::chart_volume(),
             ));
         }
     }

@@ -11,30 +11,36 @@
 //!   gets a stream header ([`protocol::VERSION`]) followed by the whole
 //!   index and then the live changes, until it disconnects.
 //!
-//! The pipe is local only and readable by interactive users; the launcher
-//! checks that the pipe's server is the service process, so another
-//! program cannot pose as it.
+//! The pipe is local only. It is readable by the users the installation
+//! was made for (`Parameters\Users` of the service's registry key, written
+//! by the installer; every interactive user on installations made before
+//! that existed), never by low-integrity or sandboxed processes. At most
+//! [`MAX_CLIENTS`] clients are served at once, one per process. The
+//! launcher checks that the pipe's server is the service process, so
+//! another program cannot pose as it.
 
 use std::ffi::c_void;
+use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::path::Path;
 use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use lumen_core::file_index::protocol;
 use lumen_core::{Error, Result};
 use windows::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HLOCAL, LocalFree,
+    ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_SERVICE_DOES_NOT_EXIST, HANDLE,
 };
-use windows::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-};
-use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_OUTBOUND};
 use windows::Win32::System::Pipes::{
     CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
     PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
+};
+use windows::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, REG_MULTI_SZ, RRF_RT_REG_MULTI_SZ, RegGetValueW, RegSetKeyValueW,
 };
 use windows::Win32::System::Services::{
     ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
@@ -53,6 +59,7 @@ use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use crate::com::win_err;
 use crate::file_index::stream_index;
+use crate::secure::{Descriptor, PIPE_CLIENT_QOS, valid_sid};
 
 /// Runs the service (started by the service manager).
 pub const SERVICE_ARG: &str = "--service";
@@ -62,9 +69,17 @@ const DISPLAY_NAME: PCWSTR = w!("Lumen Index");
 const DESCRIPTION: &str = "Reads the NTFS file tables for the Lumen launcher, so that it \
                            can search every file instantly without administrator rights.";
 const PIPE_NAME: &str = r"\\.\pipe\lumen-index-service";
-/// `SYSTEM` and administrators: full control; interactive users: read.
-/// Protected (`P`): no inherited entries.
-const PIPE_SDDL: PCWSTR = w!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;IU)");
+/// `SYSTEM` and administrators: full control. Protected (`P`): no
+/// inherited entries. The readers follow (see [`pipe_sddl`]).
+const PIPE_SDDL_OWNERS: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)";
+/// Mandatory label: processes below medium integrity (sandboxes, browser
+/// renderers, `AppContainer`s) can neither read nor write the pipe.
+const PIPE_SDDL_LABEL: &str = "S:(ML;;NWNRNX;;;ME)";
+/// Users allowed to read the index (`REG_MULTI_SZ` of SIDs).
+const PARAMETERS_KEY: PCWSTR = w!(r"SYSTEM\CurrentControlSet\Services\LumenIndex\Parameters");
+const USERS_VALUE: PCWSTR = w!("Users");
+/// Clients served at once; more wait for a free slot.
+const MAX_CLIENTS: usize = 4;
 /// How long installing waits for an old copy of the service to stop.
 const STOP_WAIT: Duration = Duration::from_secs(15);
 
@@ -169,7 +184,11 @@ pub(crate) fn connect() -> Connect {
 fn try_connect() -> Result<Connect> {
     let started = Instant::now();
     let mut pipe = loop {
-        match OpenOptions::new().read(true).open(PIPE_NAME) {
+        match OpenOptions::new()
+            .read(true)
+            .security_qos_flags(PIPE_CLIENT_QOS)
+            .open(PIPE_NAME)
+        {
             Ok(pipe) => break pipe,
             Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY.0.cast_signed()) => {
                 // Between two instances: wait for the next one.
@@ -269,7 +288,7 @@ pub(crate) fn stop_installed() -> Result<()> {
 
 /// Registers the service to run `exe` (or updates it), then starts it.
 /// Needs administrator rights.
-pub(crate) fn register(exe: &Path) -> Result<()> {
+pub(crate) fn register(exe: &Path, user: Option<&str>) -> Result<()> {
     let manager = open_manager(SC_MANAGER_ALL_ACCESS)?;
     let command = HSTRING::from(format!("\"{}\" {SERVICE_ARG}", exe.display()));
     let service = if let Some(service) = open_service(&manager, SERVICE_ALL_ACCESS)? {
@@ -315,6 +334,9 @@ pub(crate) fn register(exe: &Path) -> Result<()> {
         ScHandle(handle)
     };
     describe(&service);
+    if let Some(user) = user {
+        allow_user(user)?;
+    }
     // SAFETY: `service` is a live handle with SERVICE_ALL_ACCESS.
     unsafe { StartServiceW(service.0, None) }.map_err(|e| win_err("StartServiceW", &e))?;
     log::info!("index service registered and started: {command}");
@@ -453,47 +475,126 @@ extern "system" fn control_handler(
     }
 }
 
-/// The pipe's security descriptor, built once and kept for the process.
-struct PipeSecurity(PSECURITY_DESCRIPTOR);
-
-impl PipeSecurity {
-    fn new() -> Result<Self> {
-        let mut descriptor = PSECURITY_DESCRIPTOR::default();
-        // SAFETY: valid SDDL string and out-pointer; freed in Drop.
-        unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                PIPE_SDDL,
-                SDDL_REVISION_1,
-                &raw mut descriptor,
-                None,
-            )
-        }
-        .map_err(|e| win_err("ConvertStringSecurityDescriptorToSecurityDescriptorW", &e))?;
-        Ok(Self(descriptor))
+/// The SIDs in `Parameters\Users` (each checked, so safe in SDDL).
+fn allowed_users() -> Vec<String> {
+    let mut buffer = vec![0u16; 8192];
+    let mut size = u32::try_from(buffer.len() * 2).unwrap_or(0);
+    // SAFETY: the buffer and its size in bytes are valid for the call.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PARAMETERS_KEY,
+            USERS_VALUE,
+            RRF_RT_REG_MULTI_SZ,
+            None,
+            Some(buffer.as_mut_ptr().cast()),
+            Some(&raw mut size),
+        )
+    };
+    if status.is_err() {
+        return Vec::new();
     }
+    buffer.truncate(size as usize / 2);
+    buffer
+        .split(|&c| c == 0)
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| valid_sid(&String::from_utf16_lossy(s)))
+        .collect()
+}
 
-    fn attributes(&self) -> SECURITY_ATTRIBUTES {
-        SECURITY_ATTRIBUTES {
-            nLength: u32::try_from(size_of::<SECURITY_ATTRIBUTES>()).unwrap_or(0),
-            lpSecurityDescriptor: self.0.0,
-            bInheritHandle: false.into(),
+/// Adds `sid` to `Parameters\Users`. Needs administrator rights.
+fn allow_user(sid: &str) -> Result<()> {
+    let mut users = allowed_users();
+    if users.iter().any(|u| u == sid) {
+        return Ok(());
+    }
+    users.push(sid.to_owned());
+    let data: Vec<u16> = users
+        .iter()
+        .flat_map(|u| u.encode_utf16().chain([0]))
+        .chain([0])
+        .collect();
+    // SAFETY: `data` is a double-NUL-terminated UTF-16 list of the size given.
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_LOCAL_MACHINE,
+            PARAMETERS_KEY,
+            USERS_VALUE,
+            REG_MULTI_SZ.0,
+            Some(data.as_ptr().cast()),
+            u32::try_from(data.len() * 2).unwrap_or(0),
+        )
+    };
+    if status.is_err() {
+        return Err(Error::Platform(format!(
+            "RegSetKeyValueW(Users): {}",
+            windows::core::Error::from(status.to_hresult())
+        )));
+    }
+    log::info!("index readable by {sid}");
+    Ok(())
+}
+
+/// The pipe's SDDL: owners, one read entry per allowed user (interactive
+/// users if none is recorded yet), and the integrity label.
+fn pipe_sddl(users: &[String]) -> String {
+    let readers = if users.is_empty() {
+        "(A;;GR;;;IU)".to_owned()
+    } else {
+        users.iter().fold(String::new(), |mut out, sid| {
+            // Writing to a String cannot fail.
+            let _ = write!(out, "(A;;GR;;;{sid})");
+            out
+        })
+    };
+    format!("{PIPE_SDDL_OWNERS}{readers}{PIPE_SDDL_LABEL}")
+}
+
+/// Clients being served, by process id.
+static CLIENTS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// A slot in [`CLIENTS`], freed when dropped.
+struct ClientSlot(u32);
+
+impl ClientSlot {
+    /// `None` if this process is already being served.
+    fn take(pid: u32) -> Option<Self> {
+        let mut clients = CLIENTS.lock().unwrap_or_else(PoisonError::into_inner);
+        if clients.contains(&pid) {
+            return None;
+        }
+        clients.push(pid);
+        Some(Self(pid))
+    }
+}
+
+impl Drop for ClientSlot {
+    fn drop(&mut self) {
+        let mut clients = CLIENTS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(i) = clients.iter().position(|&p| p == self.0) {
+            clients.swap_remove(i);
         }
     }
 }
 
-impl Drop for PipeSecurity {
-    fn drop(&mut self) {
-        // SAFETY: allocated with LocalAlloc by the conversion above.
-        unsafe { LocalFree(Some(HLOCAL(self.0.0))) };
-    }
+fn clients_served() -> usize {
+    CLIENTS.lock().unwrap_or_else(PoisonError::into_inner).len()
 }
 
 /// Accepts clients forever, one thread each.
 fn serve() -> Result<()> {
-    let security = PipeSecurity::new()?;
+    let users = allowed_users();
+    let sddl = pipe_sddl(&users);
+    log::info!("pipe security: {sddl}");
+    let security = Descriptor::from_sddl(&sddl)?;
     let name = HSTRING::from(PIPE_NAME);
     let mut first = true;
     loop {
+        // Every slot taken: wait for one to free (the listening instance
+        // counts too, hence the + 1 below).
+        while clients_served() >= MAX_CLIENTS {
+            std::thread::sleep(Duration::from_millis(200));
+        }
         let attributes = security.attributes();
         let mut mode = PIPE_ACCESS_OUTBOUND;
         if first {
@@ -506,7 +607,7 @@ fn serve() -> Result<()> {
                 &name,
                 mode,
                 PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                PIPE_UNLIMITED_INSTANCES,
+                u32::try_from(MAX_CLIENTS + 1).unwrap_or(PIPE_UNLIMITED_INSTANCES),
                 1 << 20,
                 0,
                 0,
@@ -523,24 +624,32 @@ fn serve() -> Result<()> {
         // SAFETY: the handle is valid and now owned by us.
         let pipe = unsafe { OwnedHandle::from_raw_handle(handle.0) };
         crate::pipe::accept(&pipe)?;
+        let pipe = File::from(pipe);
+        let mut client = 0u32;
+        // SAFETY: `pipe` is a live, connected pipe handle.
+        let _ = unsafe {
+            windows::Win32::System::Pipes::GetNamedPipeClientProcessId(
+                HANDLE(pipe.as_raw_handle()),
+                &raw mut client,
+            )
+        };
+        let Some(slot) = ClientSlot::take(client) else {
+            log::warn!("client {client} is already connected; refused");
+            continue;
+        };
         let spawned = std::thread::Builder::new()
             .name("lumen-index-client".into())
-            .spawn(move || serve_client(File::from(pipe)));
+            .spawn(move || {
+                serve_client(pipe, slot.0);
+                drop(slot);
+            });
         if let Err(err) = spawned {
             log::error!("cannot serve a client: {err}");
         }
     }
 }
 
-fn serve_client(mut pipe: File) {
-    let mut client = 0u32;
-    // SAFETY: `pipe` is a live, connected pipe handle.
-    let _ = unsafe {
-        windows::Win32::System::Pipes::GetNamedPipeClientProcessId(
-            HANDLE(pipe.as_raw_handle()),
-            &raw mut client,
-        )
-    };
+fn serve_client(mut pipe: File, client: u32) {
     log::info!("client {client} connected");
     let mut header = Vec::new();
     protocol::encode_header(&mut header);
@@ -551,5 +660,23 @@ fn serve_client(mut pipe: File) {
     match stream_index(pipe) {
         Ok(()) => log::info!("client {client} disconnected"),
         Err(err) => log::error!("client {client}: {err}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipe_is_readable_by_the_recorded_users_only() {
+        assert_eq!(
+            pipe_sddl(&[]),
+            "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;IU)S:(ML;;NWNRNX;;;ME)"
+        );
+        let users = ["S-1-5-21-1-2-3-1001".to_owned()];
+        let sddl = pipe_sddl(&users);
+        assert!(sddl.contains("(A;;GR;;;S-1-5-21-1-2-3-1001)"));
+        assert!(!sddl.contains(";IU)"));
+        assert!(Descriptor::from_sddl(&sddl).is_ok());
     }
 }

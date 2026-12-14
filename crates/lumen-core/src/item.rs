@@ -276,6 +276,9 @@ impl SearchItem {
         match (&self.action, self.kind) {
             (Action::LaunchApp { launch_id }, _) => Some(format!(r"shell:AppsFolder\{launch_id}")),
             (Action::OpenPath(path), ItemKind::File | ItemKind::Content) => {
+                if crate::util::is_remote_path(&path.to_string_lossy()) {
+                    return None;
+                }
                 let extension = path.extension()?.to_str()?.to_ascii_lowercase();
                 OWN_ICON_EXTENSIONS
                     .contains(&extension.as_str())

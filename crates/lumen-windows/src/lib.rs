@@ -29,6 +29,8 @@
 //! the core can be developed and tested anywhere.
 
 #[cfg(windows)]
+mod appearance;
+#[cfg(windows)]
 mod apps;
 #[cfg(windows)]
 mod autostart;
@@ -63,6 +65,8 @@ mod ntfs;
 #[cfg(windows)]
 mod pipe;
 #[cfg(windows)]
+mod secure;
+#[cfg(windows)]
 mod service;
 #[cfg(windows)]
 mod single_instance;
@@ -79,6 +83,8 @@ mod walk;
 #[cfg(windows)]
 mod windows_search;
 
+#[cfg(windows)]
+pub use appearance::system_uses_light_theme;
 #[cfg(windows)]
 pub use apps::ShellAppDiscovery;
 #[cfg(windows)]
@@ -111,6 +117,8 @@ pub use memory::ProcessMemory;
 #[cfg(windows)]
 pub use monitors::monitors;
 #[cfg(windows)]
+pub use secure::{harden_dll_search, service_log_dir};
+#[cfg(windows)]
 pub use service::{SERVICE_ARG, run_service};
 #[cfg(windows)]
 pub use single_instance::SingleInstance;
@@ -130,8 +138,8 @@ pub use unsupported::{
     AUTOSTART_ARG, HELPER_ARG, HotkeyListener, INSTALL_ARG, SERVICE_ARG, Setup, ShellAppDiscovery,
     ShellExecutor, ShellFileInspector, ShellIconLoader, SingleInstance, TrayCommand, TrayIcon,
     UNINSTALL_ARG, WinHttpClient, WindowsFileIndex, WindowsSearch, WindowsSettingsCatalog,
-    is_elevated, is_installed_copy, launch_installed, local_time_of, make_floating, message,
-    monitors, on_window_moved, play_sound, remove_window_frame, run_index_helper, run_install,
-    run_service, run_uninstall, set_always_on_top, set_launch_at_startup, settings_icons_font,
-    setup_action, stop_sound,
+    harden_dll_search, is_elevated, is_installed_copy, launch_installed, local_time_of,
+    make_floating, message, monitors, on_window_moved, play_sound, remove_window_frame,
+    run_index_helper, run_install, run_service, run_uninstall, service_log_dir, set_always_on_top,
+    set_launch_at_startup, settings_icons_font, setup_action, stop_sound, system_uses_light_theme,
 };

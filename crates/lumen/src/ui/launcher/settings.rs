@@ -946,8 +946,8 @@ impl Launcher {
                         .rounded_full()
                         .flex()
                         .when(on, |d| d.justify_end().bg(theme::accent()))
-                        .when(!on, |d| d.justify_start().bg(theme::icon_background()))
-                        .child(div().size(px(18.)).rounded_full().bg(theme::text())),
+                        .when(!on, |d| d.justify_start().bg(theme::switch_off()))
+                        .child(div().size(px(18.)).rounded_full().bg(theme::switch_knob())),
                 )
                 .into_any_element();
         }

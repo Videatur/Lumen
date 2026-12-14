@@ -2658,7 +2658,7 @@ dependencies = [
 
 [[package]]
 name = "lumen"
-version = "0.1.0"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -2676,7 +2676,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-core"
-version = "0.1.0"
+version = "0.3.2"
 dependencies = [
  "dirs 7.0.0",
  "fend-core",
@@ -2693,7 +2693,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-windows"
-version = "0.1.0"
+version = "0.3.2"
 dependencies = [
  "log",
  "lumen-core",

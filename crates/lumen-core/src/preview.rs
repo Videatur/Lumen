@@ -5,6 +5,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::convert::format_number;
+use crate::util::is_remote_path;
 use crate::{Action, ItemKind, SearchItem, i18n};
 
 /// A local date and time, already converted to the user's time zone.
@@ -61,7 +62,9 @@ impl SearchItem {
     pub fn preview_path(&self) -> Option<&Path> {
         match (&self.action, &self.secondary_action) {
             (Action::OpenPath(path), _)
-            | (Action::LaunchApp { .. }, Some(Action::RevealPath(path))) => Some(path),
+            | (Action::LaunchApp { .. }, Some(Action::RevealPath(path))) => {
+                (!is_remote_path(&path.to_string_lossy())).then_some(path.as_path())
+            }
             _ => None,
         }
     }
@@ -71,7 +74,10 @@ impl SearchItem {
     pub fn preview_source(&self) -> Option<String> {
         match &self.action {
             Action::LaunchApp { .. } => self.icon_source(),
-            Action::OpenPath(path) => Some(path.display().to_string()),
+            Action::OpenPath(path) => {
+                let path = path.display().to_string();
+                (!is_remote_path(&path)).then_some(path)
+            }
             _ => None,
         }
     }

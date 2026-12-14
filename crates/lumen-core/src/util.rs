@@ -17,6 +17,15 @@ pub fn percent_encode(input: &str) -> String {
     out
 }
 
+/// True for a path the shell would reach over the network
+/// (`\\server\share`), or a device path. Lumen never reads one by itself
+/// (to check it exists, draw its icon or preview it), only when the user
+/// opens it: merely reading it sends the user's NTLM credentials to the
+/// server it names.
+pub fn is_remote_path(path: &str) -> bool {
+    path.starts_with(r"\\") || path.starts_with("//")
+}
+
 /// Heuristic used to decide whether a query is a URL the user wants to open.
 pub fn as_url(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
@@ -72,6 +81,14 @@ pub(crate) fn strip_suffix_word<'a>(text: &'a str, word: &str) -> Option<&'a str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_paths() {
+        assert!(is_remote_path(r"\\server\share\x.txt"));
+        assert!(is_remote_path(r"\\?\UNC\server\share"));
+        assert!(is_remote_path("//server/share"));
+        assert!(!is_remote_path(r"C:\Users\x.txt"));
+    }
 
     #[test]
     fn encodes() {

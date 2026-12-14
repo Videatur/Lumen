@@ -20,6 +20,8 @@ pub struct Config {
     /// Interface language: `"auto"` follows the Windows display language,
     /// otherwise an ISO 639-1 code of an EU language (`"it"`, `"de"`, ...).
     pub language: String,
+    /// Light or dark windows: `"system"` follows the Windows app theme.
+    pub appearance: Appearance,
     /// Global shortcut that toggles the launcher, e.g. `"alt+space"`.
     pub hotkey: String,
     /// Maximum results per section.
@@ -275,6 +277,32 @@ impl Default for ConverterConfig {
     }
 }
 
+/// The look of Lumen's windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    /// Light or dark like Windows apps (Settings › Personalization ›
+    /// Colors › "Choose your default app mode").
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    /// In the order the settings view cycles them.
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    /// Whether the windows are light, given whether Windows apps are.
+    pub const fn is_light(self, system_light: bool) -> bool {
+        match self {
+            Self::System => system_light,
+            Self::Light => true,
+            Self::Dark => false,
+        }
+    }
+}
+
 /// How the file index is built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -323,6 +351,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             language: "auto".to_owned(),
+            appearance: Appearance::System,
             hotkey: "alt+space".to_owned(),
             max_results_per_section: 6,
             hide_on_blur: true,

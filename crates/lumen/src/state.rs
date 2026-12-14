@@ -471,6 +471,7 @@ pub fn apply_config(config: Config, cx: &mut App) -> Result<(), ApplyError> {
     if sound_changed {
         crate::ui::timers::preview_sound(cx);
     }
+    crate::ui::refresh_theme(cx);
     refresh_rates(cx);
     load_system_settings(cx);
     Ok(())

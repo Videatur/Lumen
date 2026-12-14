@@ -17,6 +17,11 @@
 //! `lumen.exe --uninstall` (what the Uninstall button runs) removes all of
 //! it, plus the "start with Windows" entry and the service's logs. The
 //! user's settings in `%APPDATA%\Lumen` stay, as with most programs.
+//!
+//! The elevated steps only ever write to admin-only places
+//! ([`crate::secure`]): the installation folder comes from the shell, not
+//! from `%ProgramFiles%` (which a user can redefine), and is made
+//! admin-only before the service is pointed at it.
 
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::path::{Path, PathBuf};
@@ -39,7 +44,8 @@ use windows::Win32::System::Threading::{
     TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_CommonPrograms, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
+    FOLDERID_CommonPrograms, FOLDERID_ProgramData, FOLDERID_ProgramFiles, IShellLinkW,
+    KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MESSAGEBOX_STYLE, MessageBoxW,
@@ -48,6 +54,7 @@ use windows::core::{HSTRING, Interface as _, PCWSTR, PWSTR, w};
 
 use crate::com::{ComGuard, take_co_string, win_err};
 use crate::elevation::{is_elevated, spawn_self_elevated};
+use crate::secure::{current_user_sid, known_folder, protect_admin_dir, valid_sid};
 use crate::service;
 
 /// Installs or updates (elevating itself if needed).
@@ -56,16 +63,19 @@ pub const INSTALL_ARG: &str = "--install";
 pub const UNINSTALL_ARG: &str = "--uninstall";
 /// With [`UNINSTALL_ARG`]: no message at the end.
 const QUIET_ARG: &str = "--quiet";
-/// With [`UNINSTALL_ARG`]: this is the copy in `%TEMP%`, which can delete
-/// the installation folder (a running executable cannot delete itself).
-const FROM_TEMP_ARG: &str = "--from-temp";
+/// With [`INSTALL_ARG`]: the SID of the user who asked for the
+/// installation (the elevated process may run as another account). Only
+/// that user may then read the index service's pipe.
+const FOR_USER_ARG: &str = "--for-user";
 
 const UNINSTALL_KEY: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Lumen");
 const PUBLISHER: &str = "Videatur";
 
-/// `%ProgramFiles%\Lumen`.
+/// `%ProgramFiles%\Lumen`, from the shell's known folder: the
+/// `ProgramFiles` variable can be redefined by any user for their own
+/// processes (in `HKCU\Environment`), elevated ones included.
 pub fn install_dir() -> Option<PathBuf> {
-    std::env::var_os("ProgramFiles").map(|dir| Path::new(&dir).join("Lumen"))
+    known_folder(&FOLDERID_ProgramFiles).map(|dir| dir.join("Lumen"))
 }
 
 /// `%ProgramFiles%\Lumen\lumen.exe`.
@@ -142,8 +152,16 @@ fn run_elevated(args: &str) -> Result<bool> {
         Ok(true)
     } else {
         Err(Error::Platform(format!(
-            "lumen.exe {args} exited with code {code} (see the logs in %LOCALAPPDATA%\\Lumen\\logs)"
+            "lumen.exe {args} exited with code {code} (see the logs in %ProgramData%\\Lumen\\logs)"
         )))
+    }
+}
+
+/// `--install --for-user <this user's SID>`.
+fn install_args() -> String {
+    match current_user_sid() {
+        Some(sid) => format!("{INSTALL_ARG} {FOR_USER_ARG} {sid}"),
+        None => INSTALL_ARG.to_owned(),
     }
 }
 
@@ -152,7 +170,7 @@ pub fn install_elevated() -> Result<bool> {
     if is_elevated() {
         install().map(|()| true)
     } else {
-        run_elevated(INSTALL_ARG)
+        run_elevated(&install_args())
     }
 }
 
@@ -162,7 +180,7 @@ pub fn run_install() -> Result<()> {
     if is_elevated() {
         return install();
     }
-    if !run_elevated(INSTALL_ARG)? {
+    if !run_elevated(&install_args())? {
         return Err(Error::Platform("administrator rights refused".into()));
     }
     launch_installed()
@@ -252,19 +270,41 @@ fn install() -> Result<()> {
         // Updating: the old service and launcher hold the file.
         service::stop_installed()?;
         terminate_instances(&target);
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| Error::Platform(format!("cannot create {}: {e}", dir.display())))?;
+        protect_admin_dir(&dir)?;
         retry(&format!("copy to {}", target.display()), || {
             std::fs::copy(&source, &target).map(drop)
         })?;
     }
-    service::register(&target)?;
+    // Also when repairing: nobody but administrators may change what the
+    // service (SYSTEM) runs.
+    protect_admin_dir(&dir)?;
+    service::register(&target, requesting_user().as_deref())?;
     if let Err(err) = create_shortcut(&target) {
         log::warn!("Start menu shortcut: {err}");
     }
     write_uninstall_entry(&dir, &target)?;
     log::info!("Lumen {} installed", env!("CARGO_PKG_VERSION"));
     Ok(())
+}
+
+/// The user the installation is for: `--for-user <SID>` (checked), else
+/// the account this process runs as.
+fn requesting_user() -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    let given = args
+        .iter()
+        .position(|a| a == FOR_USER_ARG)
+        .and_then(|i| args.get(i + 1));
+    match given {
+        Some(text) => {
+            let sid = valid_sid(text);
+            if sid.is_none() {
+                log::warn!("ignoring invalid {FOR_USER_ARG} {text}");
+            }
+            sid.or_else(current_user_sid)
+        }
+        None => current_user_sid(),
+    }
 }
 
 /// `…\ProgramData\Microsoft\Windows\Start Menu\Programs\Lumen.lnk`.
@@ -402,9 +442,10 @@ fn write_uninstall_entry(dir: &Path, exe: &Path) -> Result<()> {
 
 // ----------------------------------------------------------- uninstall
 
-/// `--uninstall [--quiet]`: removes the installation. Elevates itself,
-/// then continues from a copy in `%TEMP%`, so the installation folder,
-/// this executable included, can be deleted.
+/// `--uninstall [--quiet]`: removes the installation, elevating itself.
+/// It runs from the installation folder, never from a copy in a folder
+/// the user can write to (`%TEMP%`), where a planted DLL or a swapped
+/// executable would run as administrator.
 pub fn run_uninstall(args: &[String]) -> Result<()> {
     let quiet = args.iter().any(|a| a == QUIET_ARG);
     let quiet_arg = if quiet { QUIET_ARG } else { "" };
@@ -419,40 +460,7 @@ pub fn run_uninstall(args: &[String]) -> Result<()> {
             }
         };
     }
-    if !args.iter().any(|a| a == FROM_TEMP_ARG) {
-        let current =
-            std::env::current_exe().map_err(|e| Error::Platform(format!("current_exe: {e}")))?;
-        let copy = std::env::temp_dir().join(format!("lumen-uninstall-{}.exe", std::process::id()));
-        std::fs::copy(&current, &copy)
-            .map_err(|e| Error::Platform(format!("cannot copy to {}: {e}", copy.display())))?;
-        let mut child = Command::new(&copy);
-        child.args([UNINSTALL_ARG, FROM_TEMP_ARG]);
-        if quiet {
-            child.arg(QUIET_ARG);
-        }
-        // Waits, so the Uninstall button sees the end of the work.
-        let status = child
-            .status()
-            .map_err(|e| Error::Platform(format!("cannot run {}: {e}", copy.display())))?;
-        return if status.success() {
-            Ok(())
-        } else {
-            Err(Error::Platform(format!("uninstaller exited with {status}")))
-        };
-    }
-
     let result = uninstall();
-    // This temporary copy goes at the next restart.
-    if let Ok(me) = std::env::current_exe() {
-        // SAFETY: plain FFI call with a valid path.
-        let _ = unsafe {
-            MoveFileExW(
-                &HSTRING::from(me.as_os_str()),
-                None,
-                MOVEFILE_DELAY_UNTIL_REBOOT,
-            )
-        };
-    }
     if !quiet {
         match &result {
             Ok(()) => message(i18n::t().settings.uninstalled, false),
@@ -462,16 +470,65 @@ pub fn run_uninstall(args: &[String]) -> Result<()> {
     result
 }
 
+/// Deletes the installation folder. A running executable cannot be
+/// deleted but can be renamed: when this process runs from the folder,
+/// its executable is moved aside and, with the then empty folder, deleted
+/// at the next restart.
+fn remove_install_dir(dir: &Path) -> Result<()> {
+    let me = std::env::current_exe().ok();
+    let running_inside = me
+        .as_deref()
+        .and_then(Path::parent)
+        .is_some_and(|parent| same_file(parent, dir));
+    if !running_inside {
+        retry(&format!("delete {}", dir.display()), || {
+            std::fs::remove_dir_all(dir)
+        })?;
+        log::info!("{} deleted", dir.display());
+        return Ok(());
+    }
+    let me = me.unwrap_or_default();
+    let parked = dir.join(format!("lumen-uninstalled-{}.exe", std::process::id()));
+    std::fs::rename(&me, &parked)
+        .map_err(|e| Error::Platform(format!("cannot rename {}: {e}", me.display())))?;
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| Error::Platform(format!("cannot list {}: {e}", dir.display())))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if same_file(&path, &parked) {
+            continue;
+        }
+        retry(&format!("delete {}", path.display()), || {
+            // Not following links: only the link itself goes.
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(&path),
+                _ => std::fs::remove_file(&path),
+            }
+        })?;
+    }
+    for path in [parked.as_path(), dir] {
+        // SAFETY: plain FFI call with a valid path.
+        if let Err(err) = unsafe {
+            MoveFileExW(
+                &HSTRING::from(path.as_os_str()),
+                None,
+                MOVEFILE_DELAY_UNTIL_REBOOT,
+            )
+        } {
+            log::warn!("cannot schedule {} for deletion: {err}", path.display());
+        }
+    }
+    log::info!("{} emptied; deleted at the next restart", dir.display());
+    Ok(())
+}
+
 fn uninstall() -> Result<()> {
     service::unregister()?;
     if let Some(exe) = installed_exe() {
         terminate_instances(&exe);
     }
     if let Some(dir) = install_dir().filter(|d| d.exists()) {
-        retry(&format!("delete {}", dir.display()), || {
-            std::fs::remove_dir_all(&dir)
-        })?;
-        log::info!("{} deleted", dir.display());
+        remove_install_dir(&dir)?;
     }
     if let Ok(path) = shortcut_path()
         && path.exists()
@@ -483,8 +540,8 @@ fn uninstall() -> Result<()> {
     if let Err(err) = crate::autostart::set_launch_at_startup(false, false) {
         log::warn!("{err}");
     }
-    if let Some(data) = std::env::var_os("ProgramData") {
-        let _ = std::fs::remove_dir_all(Path::new(&data).join("Lumen"));
+    if let Some(data) = known_folder(&FOLDERID_ProgramData) {
+        let _ = std::fs::remove_dir_all(data.join("Lumen"));
     }
     log::info!("Lumen uninstalled");
     Ok(())
