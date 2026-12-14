@@ -97,6 +97,15 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
             title: "Atkurti lango padėtį",
             keywords: &["lango padėtis", "atkurti padėtį", "centruoti langą"],
         },
+        CommandText {
+            title: "Pasirinkti spalvą",
+            keywords: &[
+                "pasirinkti spalvą",
+                "spalvų parinkiklis",
+                "pipetė",
+                "spalva",
+            ],
+        },
     ],
 
     weather_in: "Orai: {}",

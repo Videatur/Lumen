@@ -108,6 +108,10 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
                 "iċċentra t-tieqa",
             ],
         },
+        CommandText {
+            title: "Agħżel kulur",
+            keywords: &["agħżel kulur", "selettur tal-kulur", "kulur"],
+        },
     ],
 
     weather_in: "It-temp f'{}",

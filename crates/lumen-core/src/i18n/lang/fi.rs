@@ -107,6 +107,10 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
             title: "Palauta ikkunan sijainti",
             keywords: &["ikkunan sijainti", "palauta sijainti", "keskitä ikkuna"],
         },
+        CommandText {
+            title: "Valitse väri",
+            keywords: &["valitse väri", "värivalitsin", "pipetti", "väri"],
+        },
     ],
 
     weather_in: "Sää: {}",

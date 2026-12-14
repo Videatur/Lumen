@@ -174,6 +174,28 @@ mod tests {
     }
 
     #[test]
+    fn finds_pick_color() {
+        let pick = Action::System(SystemCommand::PickColor);
+        let _it = scoped(Lang::It);
+        for text in [
+            "scegli colore",
+            "colore",
+            "contagocce",
+            "pick color",
+            "color picker",
+        ] {
+            assert!(search(text).iter().any(|i| i.action == pick), "{text}");
+        }
+        assert_eq!(search("scegli colore")[0].title, "Scegli colore");
+        // A Lumen tool: found with the system commands switched off too.
+        let mut out = Vec::new();
+        CommandsProvider::new(false).search(&Query::parse("colore").unwrap(), &mut out);
+        assert!(out.iter().any(|i| i.action == pick), "{out:?}");
+        let _en = scoped(Lang::En);
+        assert_eq!(search("pick color")[0].title, "Pick Color");
+    }
+
+    #[test]
     fn indices_match_all() {
         for (i, command) in SystemCommand::ALL.iter().enumerate() {
             assert_eq!(command.index(), i);

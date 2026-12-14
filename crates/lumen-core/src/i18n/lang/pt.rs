@@ -105,6 +105,10 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
             title: "Repor a posição da janela",
             keywords: &["repor posição", "posição da janela", "centrar janela"],
         },
+        CommandText {
+            title: "Escolher cor",
+            keywords: &["escolher cor", "seletor de cor", "conta-gotas", "cor"],
+        },
     ],
 
     weather_in: "Meteorologia em {}",

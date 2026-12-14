@@ -113,7 +113,7 @@ pub(super) fn aerodatabox_request(
     config: &FlightsConfig,
     code: &str,
 ) -> (String, Vec<(&'static str, String)>) {
-    let key = config.aerodatabox_key.trim().to_owned();
+    let key = config.aerodatabox_key.expose().trim().to_owned();
     match config.aerodatabox_service {
         AeroDataBoxService::ApiMarket => (
             format!(

@@ -107,6 +107,10 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
                 "láraigh an fhuinneog",
             ],
         },
+        CommandText {
+            title: "Roghnaigh dath",
+            keywords: &["roghnaigh dath", "roghnóir datha", "dath"],
+        },
     ],
 
     weather_in: "An aimsir in {}",

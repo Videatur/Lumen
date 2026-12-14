@@ -196,5 +196,6 @@ fn run_system(command: SystemCommand) -> Result<()> {
         SystemCommand::ResetWindowPosition => Err(Error::Unsupported(
             "the window position is handled by the UI",
         )),
+        SystemCommand::PickColor => Err(Error::Unsupported("the colour picker is run by the UI")),
     }
 }

@@ -2,8 +2,10 @@
 //! size, creation and modification time (local), the file version of
 //! executables, and the target of shortcuts.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use lumen_core::Result;
 use lumen_core::platform::FileInspector;
@@ -141,6 +143,73 @@ fn local_time(time: FILETIME) -> Option<LocalTime> {
         day: u8::try_from(local.wDay).ok()?,
         hour: u8::try_from(local.wHour).ok()?,
         minute: u8::try_from(local.wMinute).ok()?,
+    })
+}
+
+/// The name a program gives itself ("Google Chrome" for `chrome.exe`):
+/// the `FileDescription` of its version resource, remembered for the life
+/// of the process; `None` without one.
+pub fn app_display_name(exe: &str) -> Option<String> {
+    static NAMES: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(Mutex::default);
+    if is_remote_path(exe) {
+        return None;
+    }
+    let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    names
+        .entry(exe.to_owned())
+        .or_insert_with(|| file_description(&HSTRING::from(exe)))
+        .clone()
+}
+
+fn file_description(path: &HSTRING) -> Option<String> {
+    // SAFETY: `path` is NUL-terminated.
+    let size = unsafe { GetFileVersionInfoSizeW(path, None) };
+    if size == 0 {
+        return None;
+    }
+    let mut block = vec![0u8; size as usize];
+    // SAFETY: `block` is `size` bytes as the API asked.
+    unsafe { GetFileVersionInfoW(path, None, size, block.as_mut_ptr().cast()) }.ok()?;
+    // The first language and code page listed, then US English.
+    let mut languages = vec![(0x0409u16, 0x04b0u16), (0x0409, 0x04e4)];
+    let mut pointer: *mut c_void = std::ptr::null_mut();
+    let mut len = 0u32;
+    // SAFETY: VerQueryValueW returns a pointer into `block`, read at once.
+    unsafe {
+        if VerQueryValueW(
+            block.as_ptr().cast(),
+            w!("\\VarFileInfo\\Translation"),
+            &raw mut pointer,
+            &raw mut len,
+        )
+        .as_bool()
+            && !pointer.is_null()
+            && len >= 4
+        {
+            let pair = pointer.cast::<[u16; 2]>().read_unaligned();
+            languages.insert(0, (pair[0], pair[1]));
+        }
+    }
+    languages.into_iter().find_map(|(language, code_page)| {
+        let key = HSTRING::from(format!(
+            "\\StringFileInfo\\{language:04x}{code_page:04x}\\FileDescription"
+        ));
+        let mut pointer: *mut c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        // SAFETY: as above; `len` counts UTF-16 characters, the NUL included.
+        let text = unsafe {
+            if !VerQueryValueW(block.as_ptr().cast(), &key, &raw mut pointer, &raw mut len)
+                .as_bool()
+                || pointer.is_null()
+                || len == 0
+            {
+                return None;
+            }
+            std::slice::from_raw_parts(pointer.cast::<u16>(), len as usize)
+        };
+        let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+        let name = String::from_utf16_lossy(&text[..end]).trim().to_owned();
+        (!name.is_empty()).then_some(name)
     })
 }
 

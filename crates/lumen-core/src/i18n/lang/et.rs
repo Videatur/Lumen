@@ -97,6 +97,10 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
             title: "Lähtesta akna asukoht",
             keywords: &["akna asukoht", "lähtesta asukoht", "tsentreeri aken"],
         },
+        CommandText {
+            title: "Vali värv",
+            keywords: &["vali värv", "värvivalija", "pipett", "värv"],
+        },
     ],
 
     weather_in: "Ilm: {}",

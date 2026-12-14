@@ -103,6 +103,10 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
             title: "Atiestatīt loga novietojumu",
             keywords: &["loga novietojums", "atiestatīt novietojumu", "centrēt logu"],
         },
+        CommandText {
+            title: "Izvēlēties krāsu",
+            keywords: &["izvēlēties krāsu", "krāsu atlasītājs", "pipete", "krāsa"],
+        },
     ],
 
     weather_in: "Laikapstākļi: {}",

@@ -103,6 +103,10 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
             title: "Nulstil vinduets placering",
             keywords: &["nulstil placering", "vinduets placering", "centrer vindue"],
         },
+        CommandText {
+            title: "Vælg farve",
+            keywords: &["vælg farve", "farvevælger", "pipette", "farve"],
+        },
     ],
 
     weather_in: "Vejret i {}",

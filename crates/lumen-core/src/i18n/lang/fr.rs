@@ -112,6 +112,15 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
                 "centrer la fenêtre",
             ],
         },
+        CommandText {
+            title: "Choisir une couleur",
+            keywords: &[
+                "choisir une couleur",
+                "sélecteur de couleur",
+                "pipette",
+                "couleur",
+            ],
+        },
     ],
 
     weather_in: "Météo à {}",

@@ -132,6 +132,35 @@ pub fn request_encoded(source: String, bytes: Arc<[u8]>, cx: &mut App) {
     store(work, true, cx);
 }
 
+/// Loads a picture that `read` returns as PNG (an image of the clipboard
+/// history) into the icon or preview cache under `source`, shrunk to fit
+/// `size` physical pixels on each edge, off the UI thread.
+pub fn request_png(
+    source: String,
+    size: u32,
+    preview: bool,
+    read: impl FnOnce() -> Option<Arc<[u8]>> + Send + 'static,
+    cx: &mut App,
+) {
+    let images = &mut cx.global_mut::<AppState>().images;
+    let cache = if preview {
+        &mut images.previews
+    } else {
+        &mut images.icons
+    };
+    if cache.loaded.contains_key(&source) || !cache.loading.insert(source.clone()) {
+        return;
+    }
+    let work = cx.background_executor().spawn(async move {
+        let image = read().and_then(|png| decode_fitting(&png, size.max(1)));
+        if image.is_none() {
+            log::debug!("cannot load the picture {source}");
+        }
+        vec![(source, image)]
+    });
+    store(work, preview, cx);
+}
+
 /// Caches the images `work` loads, then repaints the launcher.
 fn store(work: gpui::Task<Vec<(String, Option<Arc<RenderImage>>)>>, preview: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
@@ -164,6 +193,21 @@ fn to_render_image(icon: IconImage) -> Option<Arc<RenderImage>> {
 /// GPUI uploads BGRA: the red and blue channels of the decoded RGBA swap.
 fn decode(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     let mut image = image::load_from_memory(bytes).ok()?.into_rgba8();
+    for pixel in image.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new([Frame::new(image)])))
+}
+
+/// Like [`decode`], shrunk (keeping its proportions) to fit `size`.
+fn decode_fitting(bytes: &[u8], size: u32) -> Option<Arc<RenderImage>> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let decoded = if decoded.width() > size || decoded.height() > size {
+        decoded.resize(size, size, image::imageops::FilterType::Triangle)
+    } else {
+        decoded
+    };
+    let mut image = decoded.into_rgba8();
     for pixel in image.pixels_mut() {
         pixel.0.swap(0, 2);
     }

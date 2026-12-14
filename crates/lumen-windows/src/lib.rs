@@ -25,6 +25,7 @@
 //! | Settings pages       | `AllSystemSettings_*.xml` + `SHLoadIndirectString`                 |
 //! | Clipboard history    | `AddClipboardFormatListener`, DPAPI (`CryptProtectData`), `SendInput` |
 //! | Installed games      | Launchers' manifests and registry keys, `PackageFamilyNameFromId`  |
+//! | Pick Color           | `BitBlt(CAPTUREBLT)` snapshot, full-screen popup, `StretchBlt` loupe |
 //!
 //! On other platforms the same types exist but return
 //! [`lumen_core::Error::Unsupported`], so the workspace still builds and
@@ -38,6 +39,8 @@ mod apps;
 mod autostart;
 #[cfg(windows)]
 mod clipboard;
+#[cfg(windows)]
+mod color_picker;
 #[cfg(windows)]
 mod com;
 #[cfg(windows)]
@@ -96,7 +99,12 @@ pub use apps::ShellAppDiscovery;
 #[cfg(windows)]
 pub use autostart::{AUTOSTART_ARG, set_launch_at_startup};
 #[cfg(windows)]
-pub use clipboard::{ClipboardMonitor, DpapiProtector, Pasted, foreground_window, paste_into};
+pub use clipboard::{
+    ClipboardMonitor, DpapiProtector, Pasted, foreground_window, paste_into, write_files,
+    write_image,
+};
+#[cfg(windows)]
+pub use color_picker::pick_color;
 #[cfg(windows)]
 pub use elevation::is_elevated;
 #[cfg(windows)]
@@ -115,6 +123,8 @@ pub use hotkey::HotkeyListener;
 pub use http::WinHttpClient;
 #[cfg(windows)]
 pub use icons::ShellIconLoader;
+#[cfg(windows)]
+pub use inspect::app_display_name;
 #[cfg(windows)]
 pub use inspect::{ShellFileInspector, local_time_of};
 #[cfg(windows)]
@@ -148,9 +158,10 @@ pub use unsupported::{
     AUTOSTART_ARG, ClipboardMonitor, DpapiProtector, HELPER_ARG, HotkeyListener, INSTALL_ARG,
     Pasted, SERVICE_ARG, Setup, ShellAppDiscovery, ShellExecutor, ShellFileInspector,
     ShellIconLoader, SingleInstance, TrayCommand, TrayIcon, UNINSTALL_ARG, WinHttpClient,
-    WindowsFileIndex, WindowsGameCatalog, WindowsSearch, WindowsSettingsCatalog, foreground_window,
-    harden_dll_search, is_elevated, is_installed_copy, launch_installed, local_time_of,
-    make_floating, message, monitors, on_window_moved, paste_into, play_sound, remove_window_frame,
-    run_index_helper, run_install, run_service, run_uninstall, service_log_dir, set_always_on_top,
-    set_launch_at_startup, settings_icons_font, setup_action, stop_sound, system_uses_light_theme,
+    WindowsFileIndex, WindowsGameCatalog, WindowsSearch, WindowsSettingsCatalog, app_display_name,
+    foreground_window, harden_dll_search, is_elevated, is_installed_copy, launch_installed,
+    local_time_of, make_floating, message, monitors, on_window_moved, paste_into, pick_color,
+    play_sound, remove_window_frame, run_index_helper, run_install, run_service, run_uninstall,
+    service_log_dir, set_always_on_top, set_launch_at_startup, settings_icons_font, setup_action,
+    stop_sound, system_uses_light_theme, write_files, write_image,
 };

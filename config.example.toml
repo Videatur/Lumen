@@ -58,6 +58,8 @@ currencies = ["USD", "EUR", "GBP", "CHF", "JPY", "CAD"]  # listed in the details
 enabled = true
 city = "Roma"               # place used by a bare "weather"; data from Open-Meteo
 
+# API keys may be typed in clear: Lumen stores them encrypted for your Windows
+# account (DPAPI) at the next start, as "dpapi:...".
 [flights]
 enabled = true
 aerodatabox_key = ""        # optional AeroDataBox key: status, terminals, gates and times (empty = free data only)

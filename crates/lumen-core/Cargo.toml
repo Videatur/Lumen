@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 dirs.workspace = true
 fend-core.workspace = true
+image = { workspace = true, features = ["png"] }
 jiff.workspace = true
 log.workspace = true
 memchr.workspace = true

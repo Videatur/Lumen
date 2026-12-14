@@ -142,7 +142,7 @@ pub struct Messages {
     pub bytes: &'static str,
 
     /// In [`crate::SystemCommand::ALL`] order.
-    pub commands: [CommandText; 11],
+    pub commands: [CommandText; 12],
 
     // Weather.
     /// "Meteo a {}".

@@ -287,3 +287,20 @@ pub fn foreground_window() -> Option<isize> {
 pub fn paste_into(_: isize) -> Pasted {
     Pasted::NoWindow
 }
+
+/// No screen to pick from off Windows.
+pub fn pick_color() -> Option<[u8; 3]> {
+    None
+}
+
+pub fn write_image(_: &[u8]) -> Result<()> {
+    Err(Error::Unsupported(WHY))
+}
+
+pub fn write_files(_: &[&str]) -> Result<()> {
+    Err(Error::Unsupported(WHY))
+}
+
+pub fn app_display_name(_: &str) -> Option<String> {
+    None
+}

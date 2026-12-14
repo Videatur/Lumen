@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::hotkey::Hotkey;
 use crate::i18n::Lang;
+use crate::secret::Secret;
 
 const APP_DIR: &str = "Lumen";
 /// Name of the data folders before the app was renamed to Lumen.
@@ -165,7 +166,7 @@ impl NotesConfig {
 #[allow(clippy::struct_excessive_bools, reason = "one switch per category")]
 pub struct ResultsConfig {
     pub applications: bool,
-    /// Installed games (Steam, Epic Games, GOG, Ubisoft Connect,
+    /// Installed games (Steam, Epic Games, GOG, Ubisoft Connect, EA app,
     /// Battle.net, Riot, Rockstar Games, Xbox). Their shortcuts leave the
     /// applications.
     pub games: bool,
@@ -238,8 +239,9 @@ impl Default for SystemSettingsConfig {
 pub struct FlightsConfig {
     pub enabled: bool,
     /// Optional `AeroDataBox` key: asked first for status, terminals,
-    /// gates and times. Empty: not used.
-    pub aerodatabox_key: String,
+    /// gates and times. Empty: not used. Encrypted in the file (see
+    /// [`crate::secret`]).
+    pub aerodatabox_key: Secret,
     /// Where the key comes from.
     pub aerodatabox_service: AeroDataBoxService,
     /// Read status, airports, times, gates and track from the public
@@ -253,7 +255,7 @@ impl Default for FlightsConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            aerodatabox_key: String::new(),
+            aerodatabox_key: Secret::default(),
             aerodatabox_service: AeroDataBoxService::ApiMarket,
             flightstats: true,
         }
@@ -266,15 +268,15 @@ impl Default for FlightsConfig {
 pub struct StocksConfig {
     pub enabled: bool,
     /// Optional free Finnhub key, for the P/E of US stocks. Empty: the
-    /// P/E is not shown.
-    pub finnhub_key: String,
+    /// P/E is not shown. Encrypted in the file (see [`crate::secret`]).
+    pub finnhub_key: Secret,
 }
 
 impl Default for StocksConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            finnhub_key: String::new(),
+            finnhub_key: Secret::default(),
         }
     }
 }
@@ -547,13 +549,23 @@ impl Config {
     }
 
     /// Loads the configuration, writing the defaults on first run so the
-    /// user has a file to edit.
+    /// user has a file to edit. API keys found in clear (typed into the
+    /// file, or saved by an older version) are written back encrypted.
     pub fn load_or_create(path: &Path) -> Result<Self> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text).map_err(|source| Error::Config {
-                path: path.to_owned(),
-                source,
-            }),
+            Ok(text) => {
+                let config = Self::parse(&text).map_err(|source| Error::Config {
+                    path: path.to_owned(),
+                    source,
+                })?;
+                if config.secrets().any(Secret::needs_sealing) {
+                    match config.save(path) {
+                        Ok(()) => log::info!("API keys in {} encrypted", path.display()),
+                        Err(err) => log::warn!("cannot encrypt the API keys: {err}"),
+                    }
+                }
+                Ok(config)
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 let config = Self::default();
                 if let Some(dir) = path.parent() {
@@ -609,6 +621,16 @@ impl Config {
             table.remove(*key);
         }
         toml::Value::Table(table).try_into()
+    }
+
+    /// The API keys, stored encrypted.
+    fn secrets(&self) -> impl Iterator<Item = &Secret> {
+        [
+            &self.flights.aerodatabox_key,
+            &self.stocks.finnhub_key,
+            &self.translate.azure_key,
+        ]
+        .into_iter()
     }
 
     /// The language forced by `language`, if it is not `"auto"`.
@@ -800,6 +822,38 @@ mod tests {
         assert!(!saved.contains("web_search_url"), "{saved}");
         assert!(!path.with_extension("toml.bak").exists(), "{saved}");
         assert_eq!(Config::load_or_create(&path).unwrap(), config);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Keys typed in clear are encrypted when the file is loaded; comments
+    /// stay, the keys are read back and never appear in `Debug`.
+    #[test]
+    fn plain_api_keys_are_encrypted_on_load() {
+        crate::secret::scoped_protector(Some(Box::new(crate::secret::tests::Reverse)));
+        let path = temporary_file("keys.toml");
+        let original = "# keys\n[stocks]\nfinnhub_key = \"fh-123\" # mine\n\n[translate]\nazure_key = \"az-456\"\n";
+        std::fs::write(&path, original).unwrap();
+        let config = Config::load_or_create(&path).unwrap();
+        assert_eq!(config.stocks.finnhub_key.expose(), "fh-123");
+        assert_eq!(config.translate.azure_key.expose(), "az-456");
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !saved.contains("fh-123") && !saved.contains("az-456"),
+            "{saved}"
+        );
+        assert!(saved.contains("# keys\n[stocks]\n"), "{saved}");
+        assert!(saved.contains("finnhub_key = \"dpapi:"), "{saved}");
+        assert!(saved.contains(" # mine"), "{saved}");
+        assert!(saved.contains("aerodatabox_key = \"\""), "{saved}");
+        let again = Config::load_or_create(&path).unwrap();
+        assert_eq!(again, config);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+        let shown = format!("{again:?}");
+        assert!(
+            !shown.contains("fh-123") && !shown.contains("az-456"),
+            "{shown}"
+        );
+        crate::secret::scoped_protector(None);
         let _ = std::fs::remove_file(&path);
     }
 

@@ -94,8 +94,9 @@ pub struct AppState {
     /// A window is being created (guards against double hotkey presses).
     pub opening: bool,
     /// What to show as soon as the window being opened is ready: the
-    /// settings ("Settings" in the menu of the notification-area icon) or
-    /// the clipboard history (its shortcut was pressed).
+    /// settings ("Settings" in the menu of the notification-area icon),
+    /// the clipboard history (its shortcut was pressed) or a search (the
+    /// colour just picked).
     pub show_on_open: Option<ShowOnOpen>,
     pub indexing_apps: bool,
     pub apps_indexed_at: Option<Instant>,
@@ -136,10 +137,12 @@ impl Snippets {
 }
 
 /// A view of the launcher to open with the window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShowOnOpen {
     Settings,
     Clipboard,
+    /// This text typed in the search bar.
+    Query(String),
 }
 
 /// The clipboard history, the thread that records the copies, and its

@@ -12,6 +12,7 @@
 //! [`platform`] and implemented by the `lumen-windows` crate.
 
 pub mod clipboard;
+pub mod color;
 pub mod config;
 pub mod content_search;
 pub mod convert;
@@ -33,6 +34,7 @@ pub mod platform;
 pub mod preview;
 pub mod providers;
 pub mod quicklinks;
+pub mod secret;
 pub mod sections;
 pub mod settings;
 pub mod snippets;

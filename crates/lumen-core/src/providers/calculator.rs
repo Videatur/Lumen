@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::Provider;
+use crate::color::{COLOR_ID, Color};
 use crate::convert::{CONVERSION_ID, Converter};
 use crate::matcher::Query;
 use crate::{Action, ItemKind, SearchItem, i18n};
@@ -163,6 +164,21 @@ impl Provider for CalculatorProvider {
     }
 
     fn search(&self, query: &Query<'_>, out: &mut Vec<SearchItem>) {
+        // A colour, like Raycast: `#EE5B27`, `rgb(238 91 39)`, `hsl(…)`.
+        if self.math
+            && let Some(color) = Color::parse(query.text)
+        {
+            out.push(SearchItem {
+                id: COLOR_ID.to_owned(),
+                title: color.hex(),
+                subtitle: color.rgb(),
+                kind: ItemKind::Calculator,
+                action: Action::CopyToClipboard(color.hex()),
+                secondary_action: Some(Action::CopyToClipboard(color.rgb())),
+                score: CALCULATOR_SCORE,
+            });
+            return;
+        }
         if let Some(conversion) = self.converter.as_ref().and_then(|c| c.convert(query.text)) {
             out.push(SearchItem {
                 id: CONVERSION_ID.to_owned(),
@@ -301,6 +317,20 @@ mod tests {
         assert_eq!(rewrite_percent("20 % of 100"), "(20/100) * 100");
         assert_eq!(rewrite_percent("10 % 3"), "10 % 3");
         assert_eq!(rewrite_percent("x% * 2"), "x% * 2");
+    }
+
+    #[test]
+    fn colours_are_answered() {
+        let provider = CalculatorProvider::new(None, true);
+        let mut out = Vec::new();
+        provider.search(&Query::parse("#ee5b27").unwrap(), &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, COLOR_ID);
+        assert_eq!(out[0].title, "#EE5B27");
+        assert_eq!(out[0].subtitle, "rgb(238, 91, 39)");
+        out.clear();
+        CalculatorProvider::new(None, false).search(&Query::parse("#ee5b27").unwrap(), &mut out);
+        assert!(out.is_empty());
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! The clipboard history's Windows side: watching the clipboard
-//! (`AddClipboardFormatListener`), encrypting the history (DPAPI) and
-//! pasting an entry into the window that was active (`SendInput`).
+//! (`AddClipboardFormatListener`) for text, pictures (`PNG`, `CF_DIBV5`,
+//! `CF_DIB`) and files (`CF_HDROP`), encrypting the history (DPAPI),
+//! putting pictures and files back on the clipboard and pasting an entry
+//! into the window that was active (`SendInput`).
 //!
 //! Copies that ask not to be kept are left out, as Windows' own history
 //! (Win+V) does: those with the `ExcludeClipboardContentFromMonitorProcessing`
@@ -12,23 +14,25 @@ use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use lumen_core::clipboard::{Captured, MAX_TEXT_BYTES};
+use lumen_core::clipboard::{Captured, Content, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, image};
 use lumen_core::platform::DataProtector;
 use lumen_core::{Error, Result};
 use windows::Win32::Foundation::{
-    HANDLE, HGLOBAL, HLOCAL, HWND, LPARAM, LRESULT, LocalFree, WPARAM,
+    GlobalFree, HANDLE, HGLOBAL, HLOCAL, HWND, LPARAM, LRESULT, LocalFree, WPARAM,
 };
 use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, GetClipboardData, GetClipboardOwner,
-    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, RemoveClipboardFormatListener,
+    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
+    GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, RemoveClipboardFormatListener, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -37,6 +41,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
 };
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
     GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE, IsWindow, MSG, PostMessageW,
@@ -47,6 +52,14 @@ use windows::core::{PWSTR, w};
 
 /// `CF_UNICODETEXT`.
 const CF_UNICODETEXT: u32 = 13;
+/// `CF_DIB`: a bitmap.
+const CF_DIB: u32 = 8;
+/// `CF_DIBV5`: a bitmap with a version 5 header (and transparency).
+const CF_DIBV5: u32 = 17;
+/// `CF_HDROP`: files copied in Explorer.
+const CF_HDROP: u32 = 15;
+/// More files copied at once are not all recorded.
+const MAX_FILES: u32 = 1000;
 /// How long to wait for another program to close the clipboard.
 const OPEN_ATTEMPTS: u32 = 10;
 const OPEN_RETRY: Duration = Duration::from_millis(15);
@@ -236,43 +249,201 @@ fn open_clipboard(hwnd: HWND) -> Option<OpenedClipboard> {
     None
 }
 
-/// The text on the clipboard and who put it there, unless it is marked
-/// as not to be kept or holds no text.
+/// Formats of the clipboard, by number or registered name.
+struct Formats {
+    /// Marks of copies not to keep.
+    excluded: [u32; 2],
+    /// `CanIncludeInClipboardHistory`: a DWORD, 0 = do not keep.
+    history_flag: u32,
+    /// `PNG`, which browsers and Office copy besides the bitmap.
+    png: u32,
+}
+
+impl Formats {
+    fn get() -> Self {
+        let format = |name: windows::core::PCWSTR| {
+            // SAFETY: a static, NUL-terminated name.
+            unsafe { RegisterClipboardFormatW(name) }
+        };
+        Self {
+            excluded: [
+                format(w!("ExcludeClipboardContentFromMonitorProcessing")),
+                format(w!("Clipboard Viewer Ignore")),
+            ],
+            history_flag: format(w!("CanIncludeInClipboardHistory")),
+            png: format(w!("PNG")),
+        }
+    }
+}
+
+/// Whether the clipboard holds `format` (no need to open it).
+fn has(format: u32) -> bool {
+    // SAFETY: plain FFI call.
+    format != 0 && unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+}
+
+/// Whether the clipboard holds something the history keeps and nothing
+/// marked as not to be kept.
+fn worth_reading(formats: &Formats) -> bool {
+    !formats.excluded.into_iter().any(has)
+        && [CF_HDROP, CF_UNICODETEXT, formats.png, CF_DIBV5, CF_DIB]
+            .into_iter()
+            .any(has)
+}
+
+/// What is on the clipboard and who put it there, unless it is marked as
+/// not to be kept. Copied files come first, then text, then a picture
+/// (a spreadsheet's cells are copied as text and as a picture of them).
 fn read_clipboard(hwnd: HWND) -> Option<Captured> {
-    let format = |name: windows::core::PCWSTR| {
-        // SAFETY: a static, NUL-terminated name.
-        unsafe { RegisterClipboardFormatW(name) }
-    };
-    let excluded = [
-        format(w!("ExcludeClipboardContentFromMonitorProcessing")),
-        format(w!("Clipboard Viewer Ignore")),
-    ];
-    let history_flag = format(w!("CanIncludeInClipboardHistory"));
-    // SAFETY: plain FFI call; needs no open clipboard.
-    let has = |f: u32| f != 0 && unsafe { IsClipboardFormatAvailable(f) }.is_ok();
+    let formats = Formats::get();
     // A first look, without blocking the clipboard for nothing.
-    if excluded.into_iter().any(has) || !has(CF_UNICODETEXT) {
+    if !worth_reading(&formats) {
         return None;
     }
     let app = clipboard_owner();
     let _open = open_clipboard(hwnd)?;
     // Again while it is open: the content may have changed in between (a
     // password manager's copy), and now it cannot change until it is read.
-    if excluded.into_iter().any(has) || !has(CF_UNICODETEXT) {
+    if !worth_reading(&formats) {
         return None;
     }
-    if has(history_flag) && read_dword(history_flag) == Some(0) {
+    if has(formats.history_flag) && read_dword(formats.history_flag) == Some(0) {
         return None;
     }
-    let text = read_text()?;
+    let content = if has(CF_HDROP) {
+        Content::Files(read_files()?)
+    } else if has(CF_UNICODETEXT) {
+        Content::Text(read_text()?)
+    } else {
+        read_image(&formats)?
+    };
     Some(Captured {
-        text,
+        content,
         own: app.as_ref().is_some_and(|(pid, _)| {
             // SAFETY: plain FFI call.
             *pid == unsafe { GetCurrentProcessId() }
         }),
         app: app.and_then(|(_, path)| path),
     })
+}
+
+/// The paths of the files copied in Explorer. The clipboard must be open.
+fn read_files() -> Option<Vec<String>> {
+    // SAFETY: the clipboard is open; the handle stays owned by it.
+    let handle = unsafe { GetClipboardData(CF_HDROP) }.ok()?;
+    let drop = HDROP(handle.0);
+    // SAFETY: 0xFFFFFFFF asks for the number of files.
+    let count = unsafe { DragQueryFileW(drop, u32::MAX, None) };
+    let mut files = Vec::new();
+    for index in 0..count.min(MAX_FILES) {
+        // SAFETY: no buffer: the length of the path, without its NUL.
+        let len = unsafe { DragQueryFileW(drop, index, None) } as usize;
+        let mut buffer = vec![0u16; len + 1];
+        // SAFETY: the buffer holds the path and its NUL.
+        let copied = unsafe { DragQueryFileW(drop, index, Some(&mut buffer)) } as usize;
+        files.push(String::from_utf16_lossy(&buffer[..copied.min(len)]));
+    }
+    Some(files)
+}
+
+/// The picture, as PNG: the `PNG` format as it is, else the bitmap
+/// converted. The clipboard must be open.
+fn read_image(formats: &Formats) -> Option<Content> {
+    let png = if has(formats.png) {
+        with_data(formats.png, |data, size| {
+            // SAFETY: `size` readable bytes.
+            Some(unsafe { std::slice::from_raw_parts(data, size) }.to_vec())
+        })
+        .filter(|png| image::png_size(png).is_some())
+    } else {
+        None
+    };
+    let png = if let Some(png) = png {
+        png
+    } else {
+        let format = if has(CF_DIBV5) { CF_DIBV5 } else { CF_DIB };
+        let picture = with_data(format, |data, size| {
+            // SAFETY: `size` readable bytes.
+            image::dib_to_rgba(unsafe { std::slice::from_raw_parts(data, size) })
+        })?;
+        image::encode_png(&picture)?
+    };
+    if png.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let (width, height) = image::png_size(&png)?;
+    Some(Content::Image { png, width, height })
+}
+
+/// Puts the picture `png` on the clipboard, as a bitmap (which every
+/// program pastes) and as PNG (which keeps transparency where accepted).
+pub fn write_image(png: &[u8]) -> Result<()> {
+    let dib = image::png_to_dib(png).ok_or_else(|| Error::Platform("unreadable picture".into()))?;
+    let formats = Formats::get();
+    write_formats(&[(CF_DIB, &dib), (formats.png, png)])
+}
+
+/// Puts files on the clipboard, as Explorer copies them: pasting them
+/// in a folder copies them there.
+pub fn write_files(paths: &[&str]) -> Result<()> {
+    // DROPFILES: offset of the list, a point, two flags (fWide = 1).
+    let mut drop = Vec::new();
+    drop.extend_from_slice(&20u32.to_le_bytes());
+    drop.extend_from_slice(&[0; 12]);
+    drop.extend_from_slice(&1u32.to_le_bytes());
+    for path in paths {
+        for unit in path.encode_utf16().chain([0]) {
+            drop.extend_from_slice(&unit.to_le_bytes());
+        }
+    }
+    drop.extend_from_slice(&[0, 0]);
+    let effect = format_named(w!("Preferred DropEffect"));
+    // DROPEFFECT_COPY.
+    write_formats(&[(CF_HDROP, &drop), (effect, &1u32.to_le_bytes())])
+}
+
+fn format_named(name: windows::core::PCWSTR) -> u32 {
+    // SAFETY: a static, NUL-terminated name.
+    unsafe { RegisterClipboardFormatW(name) }
+}
+
+/// Replaces the clipboard's content with `data`, one block per format.
+fn write_formats(data: &[(u32, &[u8])]) -> Result<()> {
+    let mut opened = None;
+    for _ in 0..OPEN_ATTEMPTS {
+        // SAFETY: plain FFI call; no owner window is needed to set data.
+        if unsafe { OpenClipboard(None) }.is_ok() {
+            opened = Some(OpenedClipboard);
+            break;
+        }
+        std::thread::sleep(OPEN_RETRY);
+    }
+    let _open = opened.ok_or_else(|| Error::Platform("the clipboard is busy".into()))?;
+    // SAFETY: the clipboard is open by this thread.
+    unsafe { EmptyClipboard() }.map_err(|e| Error::Platform(format!("EmptyClipboard: {e}")))?;
+    for &(format, bytes) in data {
+        if format == 0 {
+            continue;
+        }
+        // SAFETY: a new movable block, filled and handed to the clipboard,
+        // which owns it once SetClipboardData succeeds.
+        unsafe {
+            let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len())
+                .map_err(|e| Error::Platform(format!("GlobalAlloc: {e}")))?;
+            let target = GlobalLock(memory);
+            if target.is_null() {
+                let _ = GlobalFree(Some(memory));
+                return Err(Error::Platform("GlobalLock failed".into()));
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), target.cast::<u8>(), bytes.len());
+            let _ = GlobalUnlock(memory);
+            if let Err(err) = SetClipboardData(format, Some(HANDLE(memory.0))) {
+                let _ = GlobalFree(Some(memory));
+                return Err(Error::Platform(format!("SetClipboardData: {err}")));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Runs `read` on the locked memory of the clipboard's `format`.
@@ -519,7 +690,7 @@ impl DataProtector for DpapiProtector {
             unsafe {
                 CryptProtectData(
                     input,
-                    w!("Lumen clipboard history"),
+                    w!("Lumen"),
                     None,
                     None,
                     None,

@@ -31,6 +31,7 @@ pub use text::{TranslateText, of, text};
 use crate::error::{Error, Result};
 use crate::i18n::{self, Lang};
 use crate::platform::HttpClient;
+use crate::secret::Secret;
 
 /// After a failed translation, wait this long before asking again.
 const RETRY_AFTER: Duration = Duration::from_secs(10);
@@ -46,8 +47,8 @@ pub struct TranslateConfig {
     /// Translation commands are recognized.
     pub enabled: bool,
     /// Key of an Azure AI Translator resource (free tier F0); empty for
-    /// `MyMemory` only.
-    pub azure_key: String,
+    /// `MyMemory` only. Encrypted in the file (see [`crate::secret`]).
+    pub azure_key: Secret,
     /// Region of the resource (`westeurope`); empty for a global one.
     pub azure_region: String,
     /// Optional e-mail sent to `MyMemory`, which raises its daily limit.
@@ -58,7 +59,7 @@ impl Default for TranslateConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            azure_key: String::new(),
+            azure_key: Secret::default(),
             azure_region: String::new(),
             mymemory_email: String::new(),
         }
@@ -220,7 +221,7 @@ impl TranslateService {
     pub fn set_config(&self, config: TranslateConfig) {
         let mut current = self.0.config.lock().unwrap_or_else(PoisonError::into_inner);
         // Another key or region: what `MyMemory` translated is asked again.
-        let same_service = current.azure_key.trim() == config.azure_key.trim()
+        let same_service = current.azure_key.expose().trim() == config.azure_key.expose().trim()
             && current.azure_region.trim() == config.azure_region.trim();
         *current = config;
         drop(current);
@@ -264,7 +265,7 @@ impl TranslateService {
     /// text is being typed. Blocks: call it on a background thread.
     pub fn warm_up(&self, http: &dyn HttpClient) {
         let config = self.config();
-        if config.azure_key.trim().is_empty() {
+        if config.azure_key.is_blank() {
             crate::platform::warm_up(http, mymemory::HOST_URL, &[]);
         } else {
             crate::platform::warm_up(http, azure::HOST_URL, &[]);
@@ -344,7 +345,7 @@ fn translate(
     request: &Request,
 ) -> Result<Translation, Failure> {
     let text = request.sent_text();
-    let key = config.azure_key.trim();
+    let key = config.azure_key.expose().trim();
     log::info!(
         "translating {} characters with {}",
         text.chars().count(),

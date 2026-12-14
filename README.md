@@ -69,7 +69,7 @@ install: one self-contained `lumen.exe` that installs itself.
 | Feature | Examples |
 |---|---|
 | **Applications**: Win32 and Store/MSIX apps from the shell's `AppsFolder` | `code`, `vsc`, `word` |
-| **Games** installed with Steam, Epic Games, GOG, Ubisoft Connect, Battle.net, Riot, Rockstar Games and the Xbox app, with their own icon; `games` alone lists them all | `last of us`, `games` |
+| **Games** installed with Steam, Epic Games, GOG, Ubisoft Connect, the EA app, Battle.net, Riot, Rockstar Games and the Xbox app, with their own icon; `games` alone lists them all | `last of us`, `games` |
 | **Files and folders** on every fixed NTFS drive, with Images, Videos, Music sections | `invoice 2024`, `.psd` |
 | **Type and folder filters**: type a kind and press <kbd>Tab</kbd> to turn it into a tag | `pdf` <kbd>Tab</kbd> `report`, `/documents` <kbd>Tab</kbd> |
 | **Files by date**: only files modified today, yesterday, this or last week, month or year | `files from yesterday`, `pdf from last week` |
@@ -84,13 +84,14 @@ install: one self-contained `lumen.exe` that installs itself.
 | Feature | Examples |
 |---|---|
 | **Calculator** powered by [fend](https://github.com/printfn/fend), with a time budget | `2+2`, `sqrt(2)`, `0xff to decimal`, `20% of 80` |
+| **Colours**: a swatch and the HEX, RGB, HSL, HSB and OKLCH notations, each one click to copy | `#ff8800`, `rgb(255 136 0)`, `hsl(32, 100%, 50%)` |
 | **Unit conversion**, Spotlight-style, with a panel of related units | `7km`, `100°F`, `50 m²`, `7 km in yd` |
 | **Currency conversion** with ECB rates, cached for offline use | `7 usd`, `$7`, `100 € in £` |
 | **Weather**: current conditions, next hours and days | `weather`, `weather in Denver` |
 | **World clock** and time-zone conversion, fully offline | `time in Tokyo`, `8am PST`, `15:00 in Tokyo` |
 | **Flight status** with an offline map of the route and live position | `BA251`, `flight LH400` |
 | **Stocks**: price, change, the day's chart, ranges, volume and P/E | `AAPL`, `ENI.MI`, `stock apple` |
-| **Wikipedia** summary with picture and key facts from Wikidata | `wiki Bugatti Veyron`, `what is a quasar` |
+| **Wikipedia** summary with picture, and key facts from Wikidata at the bottom of the panel | `wiki Bugatti Veyron`, `what is a quasar` |
 | **Dictionary** definitions from Wiktionary, in your language | `define house` |
 | **Translation** in a side panel, with MyMemory or your Azure AI Translator key | `translate to German` <kbd>Tab</kbd> `good morning` |
 
@@ -100,9 +101,15 @@ install: one self-contained `lumen.exe` that installs itself.
   opened with <kbd>Alt</kbd>+<kbd>N</kbd> or from the launcher; notes are plain `.md` files,
   searchable from Lumen, with a 30-day "recently deleted" list.
 - **Clipboard history**: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> or `clipboard` lists the
-  text copied recently, grouped by day; <kbd>Enter</kbd> pastes it into the window that was in
-  front. Off by default; entries are stored encrypted for your Windows account (DPAPI),
+  text, images and files copied recently, grouped by day; <kbd>Enter</kbd> pastes the entry
+  into the window that was in front. <kbd>Ctrl</kbd>+<kbd>.</kbd> pins an entry (pinned ones
+  come first and never expire), <kbd>Ctrl</kbd>+<kbd>P</kbd> shows only text, links, images
+  or files. A side panel shows the entry in full with its source app, size and other
+  details. Off by default; entries are stored encrypted for your Windows account (DPAPI),
   content marked as private and password managers are never recorded.
+- **Pick Color**: `pick color` (or `eyedropper`) freezes the screen and shows a round
+  magnifying loupe under the cursor; a click copies the pixel's colour as HEX and shows
+  its other notations in the launcher.
 - **Timers, stopwatch and alarms** in a floating window (`timer 5 min pasta`,
   `alarm 7pm gym`); they keep running with the window closed and survive a restart.
 - **Snippets**: save pieces of text or code, find them by name and copy them with
@@ -196,6 +203,10 @@ azure_region = ""           # e.g. "westeurope"
 ```
 
 Every option, with its default, is documented in [`config.example.toml`](config.example.toml).
+
+API keys (`azure_key`, `finnhub_key`, `aerodatabox_key`) can be typed in clear: at the next
+start Lumen rewrites them as `"dpapi:…"`, encrypted with DPAPI for your Windows account.
+Only your account on this PC can read them back; on another PC, type them again.
 
 ### Data and logs
 
@@ -311,9 +322,6 @@ Tests that need the network or this machine's state are `#[ignore]`d; run them w
 ## Roadmap
 
 - [ ] Persist the file index on disk for an instant cold start
-- [ ] Clipboard history for images and files, with pinned entries
-- [ ] Games installed with the EA app
-- [ ] API keys stored encrypted (DPAPI)
 - [ ] Extensions API
 - [ ] Open on the monitor under the cursor, with an opening animation
 

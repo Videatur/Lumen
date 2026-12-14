@@ -103,6 +103,10 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
             title: "Ablak helyzetének visszaállítása",
             keywords: &["ablak helyzete", "helyzet visszaállítása", "ablak középre"],
         },
+        CommandText {
+            title: "Szín kiválasztása",
+            keywords: &["szín kiválasztása", "színválasztó", "pipetta", "szín"],
+        },
     ],
 
     weather_in: "Időjárás: {}",

@@ -495,7 +495,7 @@ fn find(
     now: Timestamp,
     days: &Days,
 ) -> Result<Option<Flight>> {
-    if !config.aerodatabox_key.trim().is_empty() {
+    if !config.aerodatabox_key.is_blank() {
         match find_keyed(http, config, code, now) {
             Ok(Some(flight)) => return Ok(Some(flight)),
             Ok(None) => log::info!("AeroDataBox does not know {}", code.iata()),

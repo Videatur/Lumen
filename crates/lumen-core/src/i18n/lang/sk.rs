@@ -104,6 +104,10 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
             title: "Obnoviť polohu okna",
             keywords: &["obnoviť polohu", "poloha okna", "vycentrovať okno"],
         },
+        CommandText {
+            title: "Vybrať farbu",
+            keywords: &["vybrať farbu", "výber farby", "kvapkadlo", "farba"],
+        },
     ],
 
     weather_in: "Počasie: {}",

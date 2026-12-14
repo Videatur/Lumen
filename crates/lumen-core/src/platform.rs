@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use crate::{Action, Result};
 
-/// Encrypts data at rest for the signed-in user (the clipboard history).
+/// Encrypts data at rest for the signed-in user (the clipboard history,
+/// the API keys of `config.toml`).
 pub trait DataProtector: Send + Sync {
     fn protect(&self, data: &[u8]) -> Result<Vec<u8>>;
     fn unprotect(&self, data: &[u8]) -> Result<Vec<u8>>;

@@ -108,6 +108,10 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
                 "centrează fereastra",
             ],
         },
+        CommandText {
+            title: "Alege culoarea",
+            keywords: &["alege culoarea", "selector de culoare", "pipetă", "culoare"],
+        },
     ],
 
     weather_in: "Vremea în {}",

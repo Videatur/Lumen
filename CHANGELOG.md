@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- **Colour preview**, as in Raycast: typing a colour as `#hex` (3, 4, 6 or 8 digits),
+  `rgb()`/`rgba()` or `hsl()`/`hsla()` shows it as the first calculator result, with a
+  swatch in the row and a side panel with a large swatch and its HEX, RGB, HSL, HSB and
+  OKLCH notations; clicking a row copies it. <kbd>Enter</kbd> copies the HEX,
+  <kbd>Ctrl</kbd>+<kbd>Enter</kbd> the RGB. A hex typed with `#` also shows its `rgb(…)`
+  inline in the search bar.
+- **Pick Color**: the `Pick Color` command (`scegli colore`, `contagocce`, `pick color`,
+  `eyedropper`… in the interface language) hides the launcher and freezes the screen; a
+  round magnifying loupe under the cursor, like the one of macOS, shows the pixels around
+  it and the colour's hex. A click or <kbd>Enter</kbd> picks the pixel, the arrow keys move
+  by one pixel (ten with <kbd>Shift</kbd>), <kbd>Esc</kbd> or a right click cancels. The
+  picked colour is copied as HEX and opened in the launcher's colour panel. Works across
+  monitors with different scaling.
+- **Clipboard history: images and files.** Pictures (PNG, bitmaps, screenshots) and files
+  copied in Explorer are recorded too, besides text; pictures are kept as encrypted files
+  next to the history (up to 24 MB each).
+- **Clipboard history: pinned entries.** <kbd>Ctrl</kbd>+<kbd>.</kbd> pins an entry: pinned
+  entries are listed first and never expire.
+- **Clipboard history: type filter.** <kbd>Ctrl</kbd>+<kbd>P</kbd> switches the list between
+  all entries, text, links, images and files.
+- **Clipboard history: Raycast-like panel.** The selected entry is shown in full on the
+  right (text, picture preview or file list), with an *Information* block anchored at the
+  bottom: source app, content type, characters and words, dimensions and size of a
+  picture, path and size of a single file, and when it was copied. A copied colour shows
+  its swatch in the list and in the panel.
+- **Games**: the games installed with the EA app (or Origin) are listed too, with their
+  name in the interface language and their icon; <kbd>Enter</kbd> starts them through the
+  EA app (`origin2://game/launch`). The EA app's own list is encrypted, so Lumen finds
+  their folders in the registry (`EA Games` keys, the EA installer's uninstall entries)
+  and in `Program Files\EA Games`, and reads `__Installer\installerdata.xml` in each.
+
+### Security
+
+- **API keys are stored encrypted.** The Azure Translator, Finnhub and AeroDataBox keys
+  are written to `config.toml` as `"dpapi:…"`, encrypted with DPAPI for your Windows
+  account, so other accounts and copies of the file on another PC cannot read them. Keys
+  already in the file in clear, or typed there by hand, are encrypted the next time Lumen
+  starts; comments and the rest of the file are kept. A key that cannot be decrypted
+  (copied from another account or PC) is ignored, with a warning in the log, until it is
+  typed again. Keys never appear in logs or debug output.
+
+### Changed
+
+- **Wikipedia panel**: the Wikidata facts now sit at the bottom of the panel, just above
+  the link to the article, like the *Information* block of the clipboard history.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added
@@ -204,10 +255,11 @@ First public release.
   previous kept as `*.old.log`.
 - CI workflow running `cargo fmt`, `cargo clippy` (pedantic) and `cargo test`.
 
-[Unreleased]: https://github.com/Videatur/Lumen/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Videatur/Lumen/compare/v0.4.1...HEAD
 [0.1.0]: https://github.com/Videatur/Lumen/releases/tag/v0.1.0
 [0.2.0]: https://github.com/Videatur/Lumen/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Videatur/Lumen/releases/tag/v0.3.0
 [0.3.1]: https://github.com/Videatur/Lumen/releases/tag/v0.3.1
 [0.3.2]: https://github.com/Videatur/Lumen/releases/tag/v0.3.2
 [0.4.0]: https://github.com/Videatur/Lumen/releases/tag/v0.4.0
+[0.5.0]: https://github.com/Videatur/Lumen/releases/tag/v0.5.0

@@ -106,6 +106,62 @@ pub fn toggle_clipboard(cx: &mut App) {
     open_launcher(cx);
 }
 
+/// How long the launcher gets to disappear before the screen is captured.
+const PICK_COLOR_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// "Pick Color": once the launcher is gone, the user picks a pixel
+/// anywhere on the screen (on a thread of its own, see
+/// [`lumen_windows::pick_color`]). Its hex is copied and typed in the
+/// launcher, whose colour panel shows its other notations.
+pub fn pick_color(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(PICK_COLOR_DELAY).await;
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let spawned = std::thread::Builder::new()
+            .name("color-picker".into())
+            .spawn(move || {
+                let _ = tx.send(lumen_windows::pick_color());
+            });
+        if let Err(err) = spawned {
+            log::error!("cannot start the colour picker: {err}");
+            return;
+        }
+        let Ok(Some([r, g, b])) = rx.await else {
+            log::info!("colour picker cancelled");
+            return;
+        };
+        let hex = lumen_core::color::Color { r, g, b, alpha: 1. }.hex();
+        log::info!("colour picked: {hex}");
+        cx.update(|cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(hex.clone()));
+            show_query(hex, cx);
+        });
+    })
+    .detach();
+}
+
+/// Shows the launcher with `text` typed in its search bar.
+fn show_query(text: String, cx: &mut App) {
+    let state = cx.global_mut::<AppState>();
+    if state.opening {
+        state.show_on_open = Some(ShowOnOpen::Query(text));
+        return;
+    }
+    let typed = text.clone();
+    if let Some(window) = state.window
+        && window
+            .update(cx, |launcher, window, cx| {
+                window.activate_window();
+                launcher.prefill(typed, cx);
+            })
+            .is_ok()
+    {
+        return;
+    }
+    cx.global_mut::<AppState>().show_on_open = Some(ShowOnOpen::Query(text));
+    open_launcher(cx);
+}
+
 /// Something new was recorded: the history, if shown, lists it.
 pub fn clipboard_changed(cx: &mut App) {
     if let Some(window) = cx.global::<AppState>().window {
@@ -155,6 +211,7 @@ pub fn open_launcher(cx: &mut App) {
                             match cx.global_mut::<AppState>().show_on_open.take() {
                                 Some(ShowOnOpen::Settings) => launcher.open_settings(window, cx),
                                 Some(ShowOnOpen::Clipboard) => launcher.open_clipboard(window, cx),
+                                Some(ShowOnOpen::Query(text)) => launcher.prefill(text, cx),
                                 None => {}
                             }
                             raw_hwnd(window)

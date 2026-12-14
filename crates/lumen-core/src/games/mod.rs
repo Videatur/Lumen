@@ -1,14 +1,15 @@
 //! Installed games, found through the launchers that installed them
-//! (Steam, Epic Games, GOG, Ubisoft Connect, Battle.net, Riot, Rockstar
-//! Games, Xbox), like Raycast's games.
+//! (Steam, Epic Games, GOG, Ubisoft Connect, EA app, Battle.net, Riot,
+//! Rockstar Games, Xbox), like Raycast's games.
 //!
 //! The platform layer ([`crate::platform::GameCatalog`]) reads each
 //! launcher's own records with the pure parsers of this module
-//! ([`vdf`], [`steam`], [`epic`], [`battlenet`], [`riot`], [`xbox`]); the
+//! ([`vdf`], [`steam`], [`epic`], [`ea`], [`battlenet`], [`riot`], [`xbox`]); the
 //! [`GameIndex`] is searched on every keystroke, and hides from the
 //! applications the shortcuts of the games it lists ([`GameIndex::hides`]).
 
 pub mod battlenet;
+pub mod ea;
 pub mod epic;
 pub mod riot;
 pub mod steam;
@@ -32,6 +33,7 @@ pub enum Launcher {
     Epic,
     Gog,
     Ubisoft,
+    Ea,
     BattleNet,
     Riot,
     Rockstar,
@@ -46,6 +48,7 @@ impl Launcher {
             Self::Epic => "Epic Games",
             Self::Gog => "GOG",
             Self::Ubisoft => "Ubisoft Connect",
+            Self::Ea => "EA app",
             Self::BattleNet => "Battle.net",
             Self::Riot => "Riot",
             Self::Rockstar => "Rockstar Games",
@@ -60,6 +63,7 @@ impl Launcher {
             Self::Epic => "epic",
             Self::Gog => "gog",
             Self::Ubisoft => "ubisoft",
+            Self::Ea => "ea",
             Self::BattleNet => "battlenet",
             Self::Riot => "riot",
             Self::Rockstar => "rockstar",
@@ -123,12 +127,14 @@ pub enum LaunchTarget {
 }
 
 /// URI schemes of the game launchers, the only ones a game may open.
-pub const LAUNCHER_SCHEMES: [&str; 5] = [
+pub const LAUNCHER_SCHEMES: [&str; 6] = [
     "steam",
     "com.epicgames.launcher",
     "uplay",
     "goggalaxy",
     "battlenet",
+    // The EA app (it kept Origin's scheme).
+    "origin2",
 ];
 
 impl LaunchTarget {
@@ -508,6 +514,10 @@ pub(crate) mod tests {
         assert_eq!(T::classify("uplay://launch/5/0"), Some(T::Uri));
         assert_eq!(T::classify("GOGGALAXY://openGameView/1"), Some(T::Uri));
         assert_eq!(T::classify("battlenet://WoW"), Some(T::Uri));
+        assert_eq!(
+            T::classify("origin2://game/launch?offerIds=1010268"),
+            Some(T::Uri)
+        );
         assert_eq!(
             T::classify(r"shell:AppsFolder\Pkg_abc!App"),
             Some(T::AppsFolder)

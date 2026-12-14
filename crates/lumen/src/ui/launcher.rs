@@ -19,6 +19,7 @@ use gpui::{
     KeyBinding, MouseButton, ScrollHandle, SharedString, Subscription, Task, Window,
     WindowControlArea, actions, div, ease_out_quint, img, prelude::*, px, size,
 };
+use lumen_core::color::{COLOR_ID, Color};
 use lumen_core::content_search;
 use lumen_core::convert::{CONVERSION_ID, Conversion};
 use lumen_core::file_date::{self, DateQuery, Period};
@@ -48,7 +49,9 @@ actions!(
         Increase,
         TabPressed,
         BackTabPressed,
-        DeleteItem
+        DeleteItem,
+        TogglePin,
+        CycleFilter
     ]
 );
 
@@ -99,6 +102,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("delete", DeleteItem, Some(CONTEXT)),
         // Deletes the selected entry of the clipboard history.
         KeyBinding::new("ctrl-shift-delete", DeleteItem, Some(CONTEXT)),
+        // Pin the selected entry of the clipboard history; show one kind.
+        KeyBinding::new("ctrl-.", TogglePin, Some(CONTEXT)),
+        KeyBinding::new("ctrl-p", CycleFilter, Some(CONTEXT)),
     ]);
 }
 
@@ -187,6 +193,8 @@ pub struct Launcher {
     snippet_save: Option<snippets::PendingSave>,
     /// The clipboard history is shown instead of the search results.
     clipboard: bool,
+    /// The kind of entry the history shows (<kbd>Ctrl</kbd>+<kbd>P</kbd>).
+    clip_filter: lumen_core::clipboard::KindFilter,
     /// The quicklink tag (`google` + Tab): the query is searched on its site.
     quicklink: Option<lumen_core::quicklinks::Link>,
     /// The translation tag (`traduci in inglese` + Tab): the query is
@@ -273,6 +281,7 @@ impl Launcher {
             snippets: None,
             snippet_save: None,
             clipboard: false,
+            clip_filter: lumen_core::clipboard::KindFilter::All,
             quicklink: None,
             translate: translate::TranslateState::default(),
             _subscriptions: subscriptions,
@@ -297,6 +306,12 @@ impl Launcher {
             self.rebuild(cx);
         }
         cx.notify();
+    }
+
+    /// Types `text` in the search bar, as if the user had.
+    pub fn prefill(&mut self, text: String, cx: &mut Context<'_, Self>) {
+        self.input
+            .update(cx, |input, cx| input.set_text_at_end(text, cx));
     }
 
     fn set_query(&mut self, query: String, cx: &mut Context<'_, Self>) {
@@ -614,7 +629,13 @@ impl Launcher {
             .fast_items
             .iter()
             .find(|i| i.kind == ItemKind::Calculator)
-            .map(|i| SharedString::from(format!("= {}", i.title)))
+            .map(|i| {
+                // A typed hex colour is answered with its RGB, any other
+                // notation with its hex.
+                let typed_hex = i.id == COLOR_ID && self.query.trim_start().starts_with('#');
+                let answer = if typed_hex { &i.subtitle } else { &i.title };
+                SharedString::from(format!("= {answer}"))
+            })
             .or_else(|| {
                 let clock = self.clocks.first()?;
                 Some(format!("= {}", clock.inline()).into())
@@ -944,6 +965,17 @@ impl Launcher {
         if let Some(source) = item.preview_source() {
             icons::request_preview(source, self.preview_pixels(), cx);
         }
+        if self.clipboard {
+            let item = item.clone();
+            clipboard::request_clip_preview(
+                &item,
+                self.scale_factor,
+                self.preview_pixels(),
+                self.icon_pixels,
+                cx,
+            );
+            return;
+        }
         let paths: Vec<PathBuf> = std::iter::once(item)
             .chain(&self.items)
             .filter_map(|i| i.preview_path().map(Path::to_owned))
@@ -1158,6 +1190,8 @@ impl Launcher {
                 cx.quit();
                 return;
             }
+            // Picked once the launcher is gone (closed below).
+            Action::System(SystemCommand::PickColor) => cx.defer(super::pick_color),
             Action::System(SystemCommand::ResetWindowPosition) => {
                 super::position::reset();
                 // Opens again at once, where it now belongs.
@@ -1313,6 +1347,14 @@ impl Launcher {
 impl Launcher {
     /// The item's own icon once loaded, otherwise a glyph on a tile.
     fn render_icon(&self, item: &SearchItem, cx: &App) -> gpui::AnyElement {
+        // A colour, or a copied colour: the colour itself, like Raycast.
+        if let Some(color) = item_color(item) {
+            return color_swatch(color)
+                .size(px(theme::ICON_SIZE))
+                .flex_none()
+                .rounded_md()
+                .into_any_element();
+        }
         // An article's own picture, cropped to the icon's square.
         let picture = self
             .wiki_article(item)
@@ -1375,6 +1417,11 @@ impl Launcher {
             && let Some(conversion) = &self.conversion
         {
             return Some(Self::render_conversion(conversion).into_any_element());
+        }
+        if selected.id == COLOR_ID
+            && let Some(color) = Color::parse(&selected.title)
+        {
+            return Some(render_color(color));
         }
         if selected.kind == ItemKind::Calculator {
             return Some(Self::render_calculation(selected).into_any_element());
@@ -1757,10 +1804,12 @@ impl Launcher {
             )
             .child(rule())
             .child(text)
+            // The Wikidata facts sit at the bottom, above the link, like
+            // the facts of the clipboard history.
+            .child(div().flex_1())
             .when(!article.facts.is_empty(), |d| {
                 d.child(rule()).child(Self::render_facts(&article.facts))
             })
-            .child(div().flex_1())
             .child(rule())
             .child(Self::render_open_article(article.url.clone()))
     }
@@ -2353,6 +2402,99 @@ fn row_detail(item: &SearchItem) -> Option<&str> {
     (answer && !item.subtitle.is_empty()).then_some(item.subtitle.as_str())
 }
 
+/// The colour a row stands for: a colour result, or a copied colour.
+fn item_color(item: &SearchItem) -> Option<Color> {
+    match (item.kind, &item.action) {
+        (ItemKind::Calculator, _) if item.id == COLOR_ID => Color::parse(&item.title),
+        (ItemKind::Clipboard, Action::PasteClip(_)) => Color::parse(&item.title),
+        _ => None,
+    }
+}
+
+/// A box filled with `color`, outlined so a colour close to the window's
+/// own still shows its edge.
+fn color_swatch(color: Color) -> gpui::Div {
+    div()
+        .border_1()
+        .border_color(theme::divider())
+        .bg(gpui::rgba(color.rgba_u32()))
+}
+
+/// Raycast-style colour preview: the colour itself with its hex, then its
+/// notations (HEX, RGB, HSL, HSB, OKLCH); clicking one copies it.
+fn render_color(color: Color) -> gpui::AnyElement {
+    let rows = color
+        .formats()
+        .into_iter()
+        .enumerate()
+        .map(|(index, (label, value))| {
+            let copied = value.clone();
+            div()
+                .id(("color-format", index))
+                .h(px(32.))
+                .flex_none()
+                .px_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .border_t_1()
+                .border_color(theme::divider())
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::hover()))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(13.))
+                        .text_color(theme::muted())
+                        .child(label),
+                )
+                .child(div().min_w_0().text_size(px(13.)).truncate().child(value))
+        });
+    div()
+        .w(px(theme::DETAIL_WIDTH))
+        .flex_none()
+        .h_full()
+        .border_l_1()
+        .border_color(theme::divider())
+        .flex()
+        .flex_col()
+        .px_5()
+        .pt_5()
+        .pb_3()
+        .gap_4()
+        .child(
+            color_label(color_swatch(color), color)
+                .h(px(150.))
+                .flex_none()
+                .rounded_lg(),
+        )
+        .child(div().flex().flex_col().children(rows))
+        .into_any_element()
+}
+
+/// The hex of `color` written in the middle of `swatch`, dark or light
+/// to stay readable on it.
+fn color_label(swatch: gpui::Div, color: Color) -> gpui::Div {
+    let ink = if color.is_light() {
+        gpui::rgb(0x1c_1c1e)
+    } else {
+        gpui::rgb(0xff_ffff)
+    };
+    swatch
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(24.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(ink)
+        .child(color.hex())
+}
+
 fn glyph_for(item: &SearchItem) -> SharedString {
     match item.kind {
         ItemKind::Calculator => "=".into(),
@@ -2375,8 +2517,10 @@ fn glyph_for(item: &SearchItem) -> SharedString {
             |c| c.to_uppercase().collect::<String>().into(),
         ),
         ItemKind::Game => "🎮".into(),
+        ItemKind::Command if item.action == Action::System(SystemCommand::PickColor) => "🎨".into(),
         ItemKind::Command | ItemKind::Setting => "⚙".into(),
         ItemKind::Snippet => "📋".into(),
+        ItemKind::Clipboard if item.subtitle.starts_with("clipimg:") => "🖼".into(),
         ItemKind::Clipboard if lumen_core::clipboard::is_link(&item.title) => "🔗".into(),
         ItemKind::Clipboard => "📃".into(),
         ItemKind::Note => "📝".into(),
@@ -2449,6 +2593,12 @@ impl Launcher {
         }
         let m = i18n::t();
         let item = self.items.get(self.selected);
+        if item.is_some_and(|i| i.id == COLOR_ID) {
+            let hex = format!("{} HEX", m.action_copy);
+            let rgb = format!("{} RGB", m.action_copy);
+            let (keys, actions) = split_footer(m.footer, Some(&hex), Secondary::Label(&rgb));
+            return (keys.into(), actions.into());
+        }
         let primary = item.map(SearchItem::action_hint);
         let secondary = match item {
             None => Secondary::Default,
@@ -2499,12 +2649,9 @@ impl Launcher {
                 .into_any_element()
         });
         let clipboard = self.clipboard.then(|| {
-            tag(
-                "clipboard-tag",
-                format!("📋 {}", lumen_core::clipboard::text().tag),
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.close_clipboard(cx)))
-            .into_any_element()
+            tag("clipboard-tag", self.clipboard_tag())
+                .on_click(cx.listener(|this, _, _, cx| this.close_clipboard(cx)))
+                .into_any_element()
         });
         let quicklink = self.render_quicklink_tag(cx);
         let translation = self.render_translate_tag(cx);
@@ -2712,6 +2859,16 @@ impl Render for Launcher {
             .on_action(cx.listener(Self::decrease))
             .on_action(cx.listener(Self::increase))
             .on_action(cx.listener(Self::delete_item))
+            .on_action(cx.listener(|this, _: &TogglePin, _, cx| {
+                if this.clipboard {
+                    this.toggle_pin(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CycleFilter, _, cx| {
+                if this.clipboard {
+                    this.cycle_clip_filter(cx);
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()

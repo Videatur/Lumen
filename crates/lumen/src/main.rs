@@ -164,6 +164,9 @@ fn run_tool(
 fn main() -> anyhow::Result<()> {
     // Before anything loads a DLL by name: only from System32.
     lumen_windows::harden_dll_search();
+    // API keys in config.toml are encrypted for this Windows user.
+    #[cfg(windows)]
+    lumen_core::secret::set_protector(Box::new(lumen_windows::DpapiProtector));
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some(HELPER_ARG) => return run_helper(&args),

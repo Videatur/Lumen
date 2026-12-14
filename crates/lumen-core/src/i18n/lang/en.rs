@@ -113,6 +113,18 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
                 "window position",
             ],
         },
+        CommandText {
+            title: "Pick Color",
+            keywords: &[
+                "pick color",
+                "pick colour",
+                "color picker",
+                "colour picker",
+                "eyedropper",
+                "color",
+                "colour",
+            ],
+        },
     ],
 
     weather_in: "Weather in {}",

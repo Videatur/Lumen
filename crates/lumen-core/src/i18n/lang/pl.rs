@@ -103,6 +103,10 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
             title: "Przywróć położenie okna",
             keywords: &["położenie okna", "przywróć położenie", "wyśrodkuj okno"],
         },
+        CommandText {
+            title: "Wybierz kolor",
+            keywords: &["wybierz kolor", "próbnik kolorów", "pipeta", "kolor"],
+        },
     ],
 
     weather_in: "Pogoda: {}",

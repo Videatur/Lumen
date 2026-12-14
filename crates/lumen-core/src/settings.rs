@@ -694,8 +694,8 @@ impl Setting {
             Self::FilesScopes if config.file_search.scopes.is_empty() => s.all_drives.to_owned(),
             Self::TimersSound => sound_name(&config.timers.sound).to_owned(),
             Self::ClipboardRetention => config.clipboard.retention.label().to_owned(),
-            Self::TranslateAzureKey if !config.translate.azure_key.trim().is_empty() => {
-                masked(&config.translate.azure_key)
+            Self::TranslateAzureKey if !config.translate.azure_key.is_blank() => {
+                masked(config.translate.azure_key.expose())
             }
             _ => {
                 let text = self.edit_text(config);
@@ -720,7 +720,7 @@ impl Setting {
             Self::ClipboardHotkey => config.clipboard.hotkey.clone(),
             Self::Currency => config.converter.currency.clone(),
             Self::WeatherCity => config.weather.city.clone(),
-            Self::TranslateAzureKey => config.translate.azure_key.clone(),
+            Self::TranslateAzureKey => config.translate.azure_key.expose().to_owned(),
             Self::TranslateAzureRegion => config.translate.azure_region.clone(),
             Self::FilesScopes => config
                 .file_search
@@ -857,7 +857,7 @@ impl Setting {
                 config.converter.currencies = codes;
             }
             Self::WeatherCity => text.clone_into(&mut config.weather.city),
-            Self::TranslateAzureKey => text.clone_into(&mut config.translate.azure_key),
+            Self::TranslateAzureKey => config.translate.azure_key = text.into(),
             Self::TranslateAzureRegion => {
                 // `West Europe` as typed in the portal is `westeurope`.
                 config.translate.azure_region = text.replace(' ', "").to_ascii_lowercase();

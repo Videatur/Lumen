@@ -6,20 +6,22 @@
 //! | Epic Games      | `%ProgramData%\Epic\EpicGamesLauncher\Data\Manifests\*.item`          |
 //! | GOG             | `HKLM\SOFTWARE\WOW6432Node\GOG.com\Games\<id>`                         |
 //! | Ubisoft Connect | `HKLM\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs\<id>`             |
+//! | EA app          | `<game folder>\__Installer\installerdata.xml`; folders from `HKLM\SOFTWARE\…\EA Games\<game>` (`Install Dir`), `Uninstall` keys of the EA installer and `%ProgramFiles%\EA Games` |
 //! | Battle.net      | `%ProgramData%\Battle.net\Agent\product.db`                            |
 //! | Riot            | `Uninstall\Riot Game <product>.<patchline>`                            |
 //! | Rockstar Games  | `HKLM\SOFTWARE\WOW6432Node\Rockstar Games\<game>` + its `Uninstall` key |
 //! | Xbox            | `<fixed drive>:\XboxGames\*\Content\MicrosoftGame.config`              |
 //!
 //! Each launcher is read on its own: one that fails is logged and skipped.
-//! The EA app is not read: it keeps no stable record of its games.
+//! The EA app's own list of games is encrypted with a key made from the
+//! hardware: its games are found by their folders instead (see [`ea`]).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use lumen_core::games::{
-    GameEntry, GameLaunch, Launcher, battlenet, epic, icon_path, riot, steam, xbox,
+    GameEntry, GameLaunch, Launcher, battlenet, ea, epic, icon_path, riot, steam, xbox,
 };
 use lumen_core::platform::GameCatalog;
 use lumen_core::{Error, Result};
@@ -44,11 +46,12 @@ impl GameCatalog for WindowsGameCatalog {
     fn discover(&self) -> Result<Vec<GameEntry>> {
         let started = Instant::now();
         let uninstall = Uninstall::read();
-        let finders: [(Launcher, Finder); 8] = [
+        let finders: [(Launcher, Finder); 9] = [
             (Launcher::Steam, |u| Ok(find_steam(u))),
             (Launcher::Epic, |u| Ok(find_epic(u))),
             (Launcher::Gog, |u| Ok(find_gog(u))),
             (Launcher::Ubisoft, |u| Ok(find_ubisoft(u))),
+            (Launcher::Ea, |u| Ok(find_ea(u))),
             (Launcher::BattleNet, find_battlenet),
             (Launcher::Riot, |u| Ok(find_riot(u))),
             (Launcher::Rockstar, |u| Ok(find_rockstar(u))),
@@ -523,6 +526,92 @@ fn find_ubisoft(uninstall: &Uninstall) -> Vec<GameEntry> {
             launcher: Launcher::Ubisoft,
             launch: GameLaunch::open(format!("uplay://launch/{id}/0")),
             icon: display_icon(key),
+            install_dir: Some(dir),
+            app_id: None,
+        });
+    }
+    games
+}
+
+// --------------------------------------------------------------------- EA
+
+/// Keys (under `HKLM`) whose subkeys are EA games with an `Install Dir`.
+const EA_GAME_KEYS: [&str; 4] = [
+    r"SOFTWARE\WOW6432Node\EA Games",
+    r"SOFTWARE\EA Games",
+    r"SOFTWARE\WOW6432Node\Electronic Arts",
+    r"SOFTWARE\Electronic Arts",
+];
+
+/// The folders where the EA app (or Origin) may have installed a game: the
+/// `Install Dir` of the EA keys, the `InstallLocation` of the `Uninstall`
+/// keys whose uninstaller is the EA installer's `Cleanup.exe`, and the
+/// folders of `%ProgramFiles%\EA Games`. Only those with an
+/// `__Installer\installerdata.xml` are games.
+fn ea_folders(uninstall: &Uninstall) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for path in EA_GAME_KEYS {
+        let Some(parent) = Key::open(HKEY_LOCAL_MACHINE, path) else {
+            continue;
+        };
+        for subkey in parent.subkeys() {
+            if let Some(dir) = parent.string(Some(&subkey), "Install Dir") {
+                folders.push(PathBuf::from(dir.replace('/', "\\")));
+            }
+        }
+    }
+    for entry in &uninstall.0 {
+        let by_ea_installer = entry
+            .uninstall_string
+            .as_deref()
+            .and_then(riot::program_of_command)
+            .is_some_and(|program| program.to_lowercase().contains(r"\eainstaller\"));
+        if by_ea_installer && let Some(dir) = &entry.install_location {
+            folders.push(PathBuf::from(dir.replace('/', "\\")));
+        }
+    }
+    if let Some(root) = env_path("ProgramFiles").map(|p| p.join("EA Games"))
+        && local_dir(&root)
+        && let Ok(entries) = std::fs::read_dir(&root)
+    {
+        let mut found: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        found.sort();
+        folders.extend(found);
+    }
+    let mut unique: Vec<PathBuf> = Vec::new();
+    for folder in folders {
+        if !unique.iter().any(|u| same_path(u, &folder)) && local_dir(&folder) {
+            unique.push(folder);
+        }
+    }
+    unique
+}
+
+fn find_ea(uninstall: &Uninstall) -> Vec<GameEntry> {
+    let lang = lumen_core::i18n::lang().code();
+    let mut games = Vec::new();
+    let mut seen = HashSet::new();
+    for dir in ea_folders(uninstall) {
+        let Some(manifest) = read_record(&dir.join(r"__Installer\installerdata.xml"))
+            .and_then(|xml| ea::parse_installer_data(&xml, lang))
+        else {
+            continue;
+        };
+        if !seen.insert(manifest.content_ids[0].clone()) {
+            continue;
+        }
+        let icon = manifest
+            .executable
+            .as_ref()
+            .and_then(|exe| existing_file(&dir.join(exe)))
+            .or_else(|| display_icon(uninstall.by_location(&dir)));
+        games.push(GameEntry {
+            id: format!("ea:{}", manifest.content_ids[0]),
+            launch: GameLaunch::open(manifest.launch_uri()),
+            name: manifest.name,
+            aliases: manifest.english_name.into_iter().collect(),
+            launcher: Launcher::Ea,
+            icon,
             install_dir: Some(dir),
             app_id: None,
         });

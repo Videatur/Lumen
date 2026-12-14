@@ -304,7 +304,7 @@ impl StockService {
             .inspect_err(|err| log::warn!("average volume of {symbol}: {err}"))
             .ok()
             .flatten();
-        let key = config.finnhub_key.trim();
+        let key = config.finnhub_key.expose().trim();
         // The free plan covers US symbols only (no exchange suffix).
         let pe = (!key.is_empty() && !symbol.contains(['.', '^', '=']))
             .then(|| {

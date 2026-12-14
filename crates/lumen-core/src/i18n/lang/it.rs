@@ -112,6 +112,17 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
                 "reimposta posizione",
             ],
         },
+        CommandText {
+            title: "Scegli colore",
+            keywords: &[
+                "scegli colore",
+                "selettore colore",
+                "selettore di colori",
+                "contagocce",
+                "prendi colore",
+                "colore",
+            ],
+        },
     ],
 
     weather_in: "Meteo a {}",

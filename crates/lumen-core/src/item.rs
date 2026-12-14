@@ -89,11 +89,13 @@ pub enum SystemCommand {
     LumenSettings,
     /// Forgets where the launcher window was dragged to.
     ResetWindowPosition,
+    /// Picks the colour of a pixel anywhere on the screen.
+    PickColor,
 }
 
 impl SystemCommand {
     /// Every command, in the order they are listed.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Lock,
         Self::Sleep,
         Self::Shutdown,
@@ -105,6 +107,7 @@ impl SystemCommand {
         Self::QuitLumen,
         Self::LumenSettings,
         Self::ResetWindowPosition,
+        Self::PickColor,
     ];
 
     /// Position in [`Self::ALL`] and in [`i18n::Messages::commands`].
@@ -123,11 +126,12 @@ impl SystemCommand {
     }
 
     /// `Lumen`'s own entries: found even with the "commands" result
-    /// category switched off, so the settings can always be reached.
+    /// category switched off, so the settings can always be reached (and
+    /// the colour picker, a tool of `Lumen`'s rather than of Windows).
     pub const fn is_lumen_own(self) -> bool {
         matches!(
             self,
-            Self::QuitLumen | Self::LumenSettings | Self::ResetWindowPosition
+            Self::QuitLumen | Self::LumenSettings | Self::ResetWindowPosition | Self::PickColor
         )
     }
 
@@ -150,6 +154,7 @@ impl SystemCommand {
             Self::QuitLumen => "quit",
             Self::LumenSettings => "lumen-settings",
             Self::ResetWindowPosition => "reset-window-position",
+            Self::PickColor => "pick-color",
         }
     }
 }
