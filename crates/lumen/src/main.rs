@@ -24,6 +24,7 @@ use lumen_core::dictionary::DictionaryService;
 use lumen_core::flight::FlightService;
 use lumen_core::hotkey::Hotkey;
 use lumen_core::providers::AppIndex;
+use lumen_core::stocks::StockService;
 use lumen_core::usage::UsageStore;
 use lumen_core::weather::WeatherService;
 use lumen_core::wiki::WikiService;
@@ -232,6 +233,7 @@ fn main() -> anyhow::Result<()> {
     let wiki = WikiService::default();
     let dictionary = DictionaryService::default();
     let flights = FlightService::default();
+    let stocks = StockService::default();
     let snippets = state::Snippets::load();
     let (notes_tx, notes_rx) = futures::channel::mpsc::unbounded::<()>();
     let mut notes = state::Notes::load(notes_tx);
@@ -250,6 +252,7 @@ fn main() -> anyhow::Result<()> {
         wiki.clone(),
         dictionary.clone(),
         flights.clone(),
+        stocks.clone(),
         snippets.store.clone(),
         notes.store.clone(),
         system_settings.index.clone(),
@@ -299,6 +302,7 @@ fn main() -> anyhow::Result<()> {
                 wiki,
                 dictionary,
                 flights,
+                stocks,
                 usage_path,
                 snippets,
                 notes,

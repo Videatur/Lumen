@@ -62,6 +62,11 @@ impl Launcher {
             let http = state.http.clone();
             let wanted = word.clone();
             self.dictionary_loading = Some(word.clone());
+            // Open the connection during the pause in typing.
+            let (warm_service, warm_http) = (service.clone(), http.clone());
+            cx.background_executor()
+                .spawn(async move { warm_service.warm_up(warm_http.as_ref()) })
+                .detach();
             self.dictionary_task = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(DICTIONARY_DEBOUNCE).await;
                 let still_wanted = this

@@ -101,6 +101,7 @@ pub fn build(item: &SearchItem, details: Option<&FileDetails>) -> Preview {
         ItemKind::Calculator => m.section_calculator.to_owned(),
         ItemKind::Weather => m.section_weather.to_owned(),
         ItemKind::Flight => crate::flight::text().section.to_owned(),
+        ItemKind::Stock => crate::stocks::text().section.to_owned(),
         ItemKind::Clock => crate::world_clock::text().section.to_owned(),
         ItemKind::Timer => crate::timers::text().section.to_owned(),
         ItemKind::Knowledge => crate::wiki::text().section.to_owned(),
@@ -133,6 +134,7 @@ pub fn build(item: &SearchItem, details: Option<&FileDetails>) -> Preview {
         | ItemKind::Calculator
         | ItemKind::Weather
         | ItemKind::Flight
+        | ItemKind::Stock
         | ItemKind::Clock
         | ItemKind::Timer
         | ItemKind::Knowledge

@@ -69,6 +69,21 @@ pub fn windows_search_sql(query: &str, filters: &Filters, limit: usize) -> Optio
         // Writing to a String cannot fail.
         let _ = write!(sql, " AND ({any})");
     }
+    if let Some(range) = filters.modified {
+        // Windows Search compares dates in UTC.
+        let utc = |s: u32| {
+            jiff::Timestamp::from_second(i64::from(s)).map_or_else(
+                |_| String::new(),
+                |t| t.strftime("%Y-%m-%d %H:%M:%S").to_string(),
+            )
+        };
+        let _ = write!(
+            sql,
+            " AND System.DateModified >= '{}' AND System.DateModified < '{}'",
+            utc(range.from),
+            utc(range.to)
+        );
+    }
     sql.push_str(" ORDER BY System.Search.Rank DESC");
     Some(sql)
 }
@@ -135,6 +150,25 @@ mod tests {
             folder: None,
             ..Filters::default()
         }
+    }
+
+    #[test]
+    fn modification_dates() {
+        let filters = Filters {
+            modified: Some(crate::file_date::DateRange {
+                from: 1_765_324_800,
+                to: 1_765_411_200,
+            }),
+            ..Filters::default()
+        };
+        let sql = windows_search_sql("contratto", &filters, 5).unwrap();
+        assert!(
+            sql.contains(
+                "AND System.DateModified >= '2025-12-10 00:00:00' \
+                 AND System.DateModified < '2025-12-11 00:00:00' ORDER"
+            ),
+            "{sql}"
+        );
     }
 
     #[test]

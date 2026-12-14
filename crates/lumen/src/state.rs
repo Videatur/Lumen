@@ -18,6 +18,7 @@ use lumen_core::platform::{
 };
 use lumen_core::providers::AppIndex;
 use lumen_core::snippets::SnippetStore;
+use lumen_core::stocks::StockService;
 use lumen_core::system_settings::SettingsIndex;
 use lumen_core::weather::WeatherService;
 use lumen_core::wiki::WikiService;
@@ -69,6 +70,8 @@ pub struct AppState {
     pub dictionary: DictionaryService,
     /// Flight status (in memory), downloaded by the launcher.
     pub flights: FlightService,
+    /// Stock quotes (in memory), downloaded by the launcher.
+    pub stocks: StockService,
     pub usage_path: Option<PathBuf>,
     pub snippets: Snippets,
     pub notes: Notes,
@@ -443,6 +446,7 @@ pub fn apply_config(config: Config, cx: &mut App) -> Result<(), ApplyError> {
         state.wiki.clone(),
         state.dictionary.clone(),
         state.flights.clone(),
+        state.stocks.clone(),
         state.snippets.store.clone(),
         state.notes.store.clone(),
         state.system_settings.index.clone(),

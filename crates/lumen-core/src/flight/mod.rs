@@ -3,19 +3,22 @@
 //! airports, terminals, gates and times.
 //!
 //! Only a known flight number is looked up (see [`parse_query`]); a code
-//! typed in lower case (`ba251`) only when its row is selected. Without
-//! configuration the data is free and needs no key: the route from
-//! `adsbdb.com` and the live position from `adsb.fi` (personal,
-//! non-commercial use, credited in the panel). With the user's own
-//! `AeroDataBox` key (`[flights] aerodatabox_key`), status, terminals,
-//! gates and times are added. Airline codes are from `OpenFlights` (`ODbL`);
+//! typed in lower case (`ba251`) only when its row is selected. The data
+//! comes from the public `FlightStats` pages (`[flights] flightstats`, on
+//! by default, personal use: see [`flightstats`]), or with the user's own
+//! `AeroDataBox` key (`[flights] aerodatabox_key`) from `AeroDataBox`
+//! first. When neither knows the flight, the live position from `adsb.fi`
+//! is shown without a route. Airport positions are from `OurAirports`
+//! (public domain). Airline codes are from `OpenFlights` (`ODbL`);
 //! the map is Natural Earth (public domain).
 //!
 //! Requests are made by the UI on a background thread through
 //! [`FlightService::fetch`]; the synchronous provider only reads the
 //! in-memory cache.
 
+mod airports;
 mod code;
+mod flightstats;
 pub mod geo;
 mod sources;
 mod text;
@@ -49,8 +52,10 @@ const IDLE_MAX_AGE: Duration = Duration::from_mins(30);
 /// After a failed download (offline), wait this long before retrying.
 const RETRY_AFTER: Duration = Duration::from_mins(1);
 const MAX_CACHED: usize = 64;
-/// Within this distance of an airport, an aircraft on the ground is there.
-const AT_AIRPORT_KM: f64 = 15.0;
+/// The page of a day is asked directly for this long after it was found;
+/// then the current day's page is asked again (the next flight may be the
+/// one that matters).
+const DAY_PAGE_MAX_AGE: Duration = Duration::from_hours(3);
 /// Delays up to this many minutes count as on time, as in airline
 /// statistics.
 const ON_TIME_MINUTES: i64 = 15;
@@ -123,7 +128,8 @@ impl Phase {
         self.is_flying() || matches!(self, Self::Landed | Self::Diverted)
     }
 
-    fn is_over(self) -> bool {
+    /// The flight landed, was cancelled or diverted.
+    pub fn is_over(self) -> bool {
         matches!(self, Self::Landed | Self::Cancelled | Self::Diverted)
     }
 }
@@ -139,20 +145,32 @@ pub struct Live {
     pub on_ground: bool,
 }
 
+/// The aircraft flying the flight, when known.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Plane {
+    /// "Airbus A-330-300".
+    pub model: Option<String>,
+    /// "N820NW".
+    pub registration: Option<String>,
+}
+
 /// Where the data came from, credited in the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    /// `adsbdb.com` and `adsb.fi`.
+    /// `adsb.fi`: the live position only.
     Free,
     AeroDataBox,
+    /// The public `FlightStats` pages (opt-in).
+    FlightStats,
 }
 
 impl Source {
     /// The credit line shown under the panel.
     pub fn credit(self) -> &'static str {
         match self {
-            Self::Free => "adsbdb.com · adsb.fi",
+            Self::Free => "adsb.fi",
             Self::AeroDataBox => "AeroDataBox",
+            Self::FlightStats => "FlightStats",
         }
     }
 }
@@ -176,7 +194,13 @@ pub struct Flight {
     pub destination: Endpoint,
     pub phase: Phase,
     pub live: Option<Live>,
+    pub plane: Option<Plane>,
+    /// The path flown so far, oldest first (may be empty).
+    pub flown: Vec<LatLon>,
     pub source: Source,
+    /// `false` when only the live aircraft is known (`adsb.fi`): `origin`
+    /// and `destination` are then empty.
+    pub route_known: bool,
 }
 
 impl Flight {
@@ -238,13 +262,14 @@ impl Flight {
     /// Where to draw the aircraft: the live position, else (while flying)
     /// the point of the route reached by the elapsed share of the times.
     pub fn aircraft(&self, now: Timestamp) -> Option<(LatLon, f64)> {
-        let (from, to) = (self.origin.location?, self.destination.location?);
         if let Some(live) = self.live.filter(|_| !self.phase.is_over()) {
-            let course = live
-                .track
-                .unwrap_or_else(|| geo::bearing(live.position, to));
+            let course = live.track.or_else(|| {
+                let to = self.destination.location?;
+                Some(geo::bearing(live.position, to))
+            })?;
             return Some((live.position, course));
         }
+        let (from, to) = (self.origin.location?, self.destination.location?);
         if !self.phase.is_flying() {
             return None;
         }
@@ -267,8 +292,11 @@ impl Flight {
         Some((here_wrapped, geo::bearing(here, next)))
     }
 
-    /// "Londra LHR → Santiago SCL".
+    /// "Londra LHR → Santiago SCL", or "Rotta sconosciuta".
     pub fn route(&self) -> String {
+        if !self.route_known {
+            return text().route_unknown.to_owned();
+        }
         format!(
             "{} {} → {} {}",
             self.origin.city, self.origin.code, self.destination.city, self.destination.code
@@ -342,12 +370,38 @@ enum Entry {
 /// In-memory cache of flights by IATA flight number, shared by the
 /// provider and the UI. Cloning is cheap.
 #[derive(Debug, Clone, Default)]
-pub struct FlightService(Arc<Mutex<HashMap<String, (Instant, Entry)>>>);
+pub struct FlightService {
+    flights: Arc<Mutex<HashMap<String, (Instant, Entry)>>>,
+    days: Days,
+}
+
+/// The `FlightStats` page (of a given day) last used for each flight
+/// number, so that a refresh asks it directly instead of the page of the
+/// current UTC day and then the right one.
+#[derive(Debug, Clone, Default)]
+struct Days(Arc<Mutex<HashMap<String, (Instant, String)>>>);
+
+impl Days {
+    fn get(&self, number: &str) -> Option<String> {
+        let days = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        days.get(number)
+            .filter(|(at, _)| at.elapsed() < DAY_PAGE_MAX_AGE)
+            .map(|(_, url)| url.clone())
+    }
+
+    fn set(&self, number: String, url: String) {
+        let mut days = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if days.len() >= MAX_CACHED {
+            days.clear();
+        }
+        days.insert(number, (Instant::now(), url));
+    }
+}
 
 impl FlightService {
     /// The cached state of `code`, and whether it must be (re)downloaded.
     pub fn lookup(&self, code: &FlightCode) -> (Lookup, bool) {
-        let cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let cache = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
         match cache.get(&code.iata()) {
             None => (Lookup::Pending, true),
             Some((at, entry)) => {
@@ -356,7 +410,7 @@ impl FlightService {
                     Entry::Ready(flight) => {
                         let max_age = if flight.phase.is_over() {
                             IDLE_MAX_AGE
-                        } else if flight.source == Source::AeroDataBox {
+                        } else if flight.source != Source::Free {
                             KEYED_MAX_AGE
                         } else {
                             LIVE_MAX_AGE
@@ -370,6 +424,16 @@ impl FlightService {
         }
     }
 
+    /// Opens the connection to `FlightStats` while a flight number is
+    /// being typed, so that the lookup does not wait for the TLS handshake
+    /// (400–700 ms; see [`crate::platform::warm_up`]). Blocks: call it on
+    /// a background thread.
+    pub fn warm_up(&self, http: &dyn HttpClient, config: &FlightsConfig) {
+        if config.flightstats {
+            crate::platform::warm_up(http, flightstats::HOME, flightstats::HEADERS);
+        }
+    }
+
     /// Downloads the status of `code` and caches the outcome. Blocks: call
     /// it on a background thread.
     pub fn fetch(
@@ -379,7 +443,7 @@ impl FlightService {
         code: &FlightCode,
     ) -> Lookup {
         let key = code.iata();
-        let entry = match find(http, config, code, Timestamp::now()) {
+        let entry = match find(http, config, code, Timestamp::now(), &self.days) {
             Ok(Some(flight)) => {
                 log::info!("flight {key}: {} ({:?})", flight.route(), flight.phase);
                 Entry::Ready(Arc::new(flight))
@@ -390,7 +454,7 @@ impl FlightService {
                 Entry::Failed(err.to_string())
             }
         };
-        let mut cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut cache = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
         if cache.len() >= MAX_CACHED {
             cache.clear();
         }
@@ -421,13 +485,15 @@ fn is_not_found(err: &Error) -> bool {
     )
 }
 
-/// `AeroDataBox` first when a key is set (falling back to the free data
-/// if it fails or does not know the flight), else the free data.
+/// `AeroDataBox` first when a key is set, then `FlightStats` when on, each
+/// falling back to the next if it fails or does not know the flight; last
+/// the live position alone.
 fn find(
     http: &dyn HttpClient,
     config: &FlightsConfig,
     code: &FlightCode,
     now: Timestamp,
+    days: &Days,
 ) -> Result<Option<Flight>> {
     if !config.aerodatabox_key.trim().is_empty() {
         match find_keyed(http, config, code, now) {
@@ -436,7 +502,64 @@ fn find(
             Err(err) => log::warn!("AeroDataBox for {}: {err}", code.iata()),
         }
     }
-    find_free(http, code)
+    if config.flightstats {
+        match find_flightstats(http, code, now, days) {
+            Ok(Some(flight)) => return Ok(Some(flight)),
+            Ok(None) => log::info!("FlightStats does not know {}", code.iata()),
+            Err(err) => log::warn!("FlightStats for {}: {err}", code.iata()),
+        }
+    }
+    find_live(http, code)
+}
+
+/// The flight of the day that matters now from the `FlightStats` pages: the
+/// page of the current day, then, if another day's flight is closer to
+/// now (one in the air since yesterday), that one.
+fn find_flightstats(
+    http: &dyn HttpClient,
+    code: &FlightCode,
+    now: Timestamp,
+    days: &Days,
+) -> Result<Option<Flight>> {
+    let get = |url: &str| match http.get_with_headers(url, flightstats::HEADERS) {
+        Ok(body) => flightstats::parse(&body).map(Some),
+        Err(err) if is_not_found(&err) => Ok(None),
+        Err(err) => Err(err),
+    };
+    let number = code.iata();
+    let mut url = days.get(&number).unwrap_or_else(|| flightstats::url(code));
+    let Some(mut page) = get(&url)? else {
+        return Ok(None);
+    };
+    if let Some(closer_url) = page.closest(now)
+        && let Some(closer) = get(&closer_url)?
+        && closer.flight.is_some()
+    {
+        page = closer;
+        url = closer_url;
+    }
+    days.set(number, url);
+    let Some(status) = page.flight else {
+        return Ok(None);
+    };
+    Ok(Some(Flight {
+        number: if status.number.is_empty() {
+            code.iata()
+        } else {
+            status.number
+        },
+        airline: status
+            .airline
+            .unwrap_or_else(|| code.airline.name.to_owned()),
+        origin: status.origin,
+        destination: status.destination,
+        phase: status.phase,
+        live: status.live,
+        plane: status.plane,
+        flown: status.flown,
+        source: Source::FlightStats,
+        route_known: true,
+    }))
 }
 
 fn find_keyed(
@@ -464,7 +587,10 @@ fn find_keyed(
         destination: status.destination,
         phase: status.phase,
         live: status.live,
+        plane: status.plane,
+        flown: Vec::new(),
         source: Source::AeroDataBox,
+        route_known: true,
     }))
 }
 
@@ -486,58 +612,34 @@ fn closest(flights: Vec<sources::Status>, now: Timestamp) -> Option<sources::Sta
     })
 }
 
-fn find_free(http: &dyn HttpClient, code: &FlightCode) -> Result<Option<Flight>> {
-    let body = match http.get(&sources::adsbdb_url(&code.iata())) {
-        Ok(body) => body,
-        Err(err) if is_not_found(&err) => {
-            // Some routes are only known by the ICAO call sign.
-            match code.icao() {
-                Some(icao) => match http.get(&sources::adsbdb_url(&icao)) {
-                    Ok(body) => body,
-                    Err(err) if is_not_found(&err) => return Ok(None),
-                    Err(err) => return Err(err),
-                },
-                None => return Ok(None),
-            }
-        }
-        Err(err) => return Err(err),
-    };
-    let Some(route) = sources::parse_adsbdb(&body)? else {
+/// The aircraft flying `code` now, from `adsb.fi`, without a route.
+fn find_live(http: &dyn HttpClient, code: &FlightCode) -> Result<Option<Flight>> {
+    let Some(callsign) = code.icao() else {
         return Ok(None);
     };
-    let callsign = route.callsign_icao.clone().or_else(|| code.icao());
-    let live = match &callsign {
-        Some(callsign) => match http.get(&sources::adsbfi_url(callsign)) {
-            Ok(body) => sources::parse_adsbfi(&body).unwrap_or_else(|err| {
-                log::warn!("adsb.fi for {callsign}: {err}");
-                None
-            }),
-            Err(err) => {
-                log::warn!("adsb.fi for {callsign}: {err}");
-                None
-            }
-        },
-        None => None,
+    let found = match http.get(&sources::adsbfi_url(&callsign)) {
+        Ok(body) => sources::parse_adsbfi(&body)?,
+        Err(err) if is_not_found(&err) => None,
+        Err(err) => return Err(err),
     };
-    let near = |point: Option<LatLon>, live: &Live| {
-        point.is_some_and(|p| geo::distance_km(p, live.position) < AT_AIRPORT_KM)
-    };
-    let phase = match &live {
-        None => Phase::NoLiveData,
-        Some(l) if l.on_ground && near(route.destination.location, l) => Phase::Landed,
-        Some(l) if l.on_ground => Phase::OnGround,
-        Some(_) => Phase::EnRoute,
+    let Some((live, plane)) = found else {
+        return Ok(None);
     };
     Ok(Some(Flight {
-        number: route.callsign_iata.unwrap_or_else(|| code.iata()),
-        airline: route
-            .airline
-            .unwrap_or_else(|| code.airline.name.to_owned()),
-        origin: route.origin,
-        destination: route.destination,
-        phase,
-        live,
+        number: code.iata(),
+        airline: code.airline.name.to_owned(),
+        origin: Endpoint::default(),
+        destination: Endpoint::default(),
+        phase: if live.on_ground {
+            Phase::OnGround
+        } else {
+            Phase::EnRoute
+        },
+        live: Some(live),
+        plane: Some(plane),
+        flown: Vec::new(),
         source: Source::Free,
+        route_known: false,
     }))
 }
 
@@ -546,24 +648,27 @@ mod tests {
     use super::*;
     use crate::i18n::{Lang, scoped};
 
+    const NOBODY: &str = r#"{"ac":[],"msg":"No error"}"#;
+    /// DAL300 over North Dakota on 2026-12-14, flying Salt Lake City → Paris.
+    const DAL300_ADSBFI: &str = r#"{"ac":[{"hex":"ab321c","flight":"DAL300  ","lat":48.142555,"lon":-101.437331,"alt_baro":35000,"gs":464.7,"track":40.37,"seen_pos":0.1,"r":"N820NW","t":"A333","desc":"AIRBUS A-330-300"}],"msg":"No error","now":1797209556001,"total":1}"#;
+
     struct FakeHttp {
-        adsbdb: Option<&'static str>,
         adsbfi: &'static str,
         aerodatabox: Option<&'static str>,
+        flightstats: Option<&'static str>,
         calls: Mutex<Vec<String>>,
     }
 
     impl HttpClient for FakeHttp {
         fn get(&self, url: &str) -> Result<Vec<u8>> {
             self.calls.lock().unwrap().push(url.to_owned());
-            let not_found = || Error::Http {
-                status: 404,
-                url: url.to_owned(),
-            };
-            if url.contains("adsbdb") {
-                self.adsbdb
+            if url.contains("flightstats") {
+                self.flightstats
                     .map(|b| b.as_bytes().to_vec())
-                    .ok_or_else(not_found)
+                    .ok_or_else(|| Error::Http {
+                        status: 404,
+                        url: url.to_owned(),
+                    })
             } else if url.contains("adsb.fi") {
                 Ok(self.adsbfi.as_bytes().to_vec())
             } else {
@@ -572,7 +677,7 @@ mod tests {
         }
 
         fn get_with_headers(&self, url: &str, headers: &[(&str, &str)]) -> Result<Vec<u8>> {
-            if headers.is_empty() {
+            if headers.is_empty() || url.contains("flightstats") {
                 return self.get(url);
             }
             self.calls.lock().unwrap().push(url.to_owned());
@@ -584,13 +689,22 @@ mod tests {
                     url: url.to_owned(),
                 })
         }
+
+        fn warm_up(&self, url: &str, headers: &[(&str, &str)]) {
+            assert!(headers.iter().any(|(name, _)| *name == "User-Agent"));
+            self.calls.lock().unwrap().push(format!("HEAD {url}"));
+        }
     }
 
-    fn http(adsbdb: Option<&'static str>, aerodatabox: Option<&'static str>) -> FakeHttp {
+    fn http(
+        adsbfi: &'static str,
+        aerodatabox: Option<&'static str>,
+        flightstats: Option<&'static str>,
+    ) -> FakeHttp {
         FakeHttp {
-            adsbdb,
-            adsbfi: sources::tests::ADSBFI,
+            adsbfi,
             aerodatabox,
+            flightstats,
             calls: Mutex::default(),
         }
     }
@@ -598,6 +712,11 @@ mod tests {
     fn ba251() -> FlightCode {
         let _en = scoped(Lang::En);
         parse_query("BA251").unwrap()
+    }
+
+    fn dl300() -> FlightCode {
+        let _en = scoped(Lang::En);
+        parse_query("DL300").unwrap()
     }
 
     fn keyed() -> FlightsConfig {
@@ -608,47 +727,131 @@ mod tests {
     }
 
     #[test]
-    fn free_data() {
+    fn flightstats_data() {
         let _it = scoped(Lang::It);
+        assert!(FlightsConfig::default().flightstats, "on by default");
         let service = FlightService::default();
-        assert_eq!(service.lookup(&ba251()), (Lookup::Pending, true));
-        let http = http(Some(sources::tests::ADSBDB), None);
-        let Lookup::Ready(f) = service.fetch(&http, &FlightsConfig::default(), &ba251()) else {
+        assert_eq!(service.lookup(&dl300()), (Lookup::Pending, true));
+        let http = http(NOBODY, None, Some(flightstats::tests::DL300_EN_ROUTE));
+        let now: Timestamp = "2026-12-14T01:20:00Z".parse().unwrap();
+        let f = find(
+            &http,
+            &FlightsConfig::default(),
+            &dl300(),
+            now,
+            &Days::default(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(f.source, Source::FlightStats);
+        assert_eq!(f.route(), "Salt Lake City SLC → Paris CDG");
+        assert_eq!(f.status(), ("In volo – In orario".to_owned(), Tone::Good));
+        let (left, estimated) = f.remaining(now).unwrap();
+        assert!(!estimated);
+        assert_eq!(format_duration(left.as_secs()), "7 h 35 min");
+        assert!(f.aircraft(now).is_some());
+        assert_eq!(
+            http.calls.lock().unwrap().as_slice(),
+            ["https://www.flightstats.com/v2/flight-tracker/DL/300"]
+        );
+        let Lookup::Ready(_) = service.fetch(&http, &FlightsConfig::default(), &dl300()) else {
             panic!("no flight");
         };
+        assert!(!service.lookup(&dl300()).1);
+    }
+
+    #[test]
+    fn day_page_remembered() {
+        let http = http(NOBODY, None, Some(flightstats::tests::DL300_EN_ROUTE));
+        let days = Days::default();
+        let config = FlightsConfig::default();
+        // The next evening, the page of the current day is asked first,
+        // then the closer flight's.
+        let now: Timestamp = "2026-12-14T22:00:00Z".parse().unwrap();
+        find(&http, &config, &dl300(), now, &days).unwrap().unwrap();
+        let first: Vec<String> = http.calls.lock().unwrap().drain(..).collect();
+        assert_eq!(first.len(), 2);
+        assert!(first[1].contains("date=14"));
+        // A refresh asks that day's page directly.
+        find(&http, &config, &dl300(), now, &days).unwrap().unwrap();
+        assert_eq!(http.calls.lock().unwrap()[0], first[1]);
+    }
+
+    #[test]
+    fn warm_up_throttled() {
+        let service = FlightService::default();
+        let http = http(NOBODY, None, None);
+        service.warm_up(&http, &FlightsConfig::default());
+        service.warm_up(&http, &FlightsConfig::default());
+        assert_eq!(
+            http.calls.lock().unwrap().as_slice(),
+            ["HEAD https://www.flightstats.com/v2/"]
+        );
+        let off = FlightsConfig {
+            flightstats: false,
+            ..FlightsConfig::default()
+        };
+        FlightService::default().warm_up(&http, &off);
+        assert_eq!(http.calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn live_position_only() {
+        let _it = scoped(Lang::It);
+        // FlightStats does not know it (or is off): the aircraft alone.
+        let fake = http(DAL300_ADSBFI, None, None);
+        let f = find(
+            &fake,
+            &FlightsConfig::default(),
+            &dl300(),
+            Timestamp::now(),
+            &Days::default(),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(f.source, Source::Free);
-        assert_eq!(f.airline, "British Airways");
-        assert_eq!(f.route(), "London LHR → Santiago SCL");
+        assert!(!f.route_known);
+        assert_eq!(f.route(), "Rotta sconosciuta");
         assert_eq!(f.phase, Phase::EnRoute);
-        assert_eq!(f.status(), ("In volo".to_owned(), Tone::Good));
-        let (left, estimated) = f.remaining(Timestamp::now()).unwrap();
-        assert!(estimated);
-        assert!((5..9).contains(&(left.as_secs() / 3600)), "{left:?}");
-        assert!(f.aircraft(Timestamp::now()).is_some());
-        let calls = http.calls.lock().unwrap();
-        assert!(calls[0].ends_with("/callsign/BA251"));
-        assert!(calls[1].ends_with("/callsign/BAW251"));
-        assert!(!service.lookup(&ba251()).1);
+        assert!(f.remaining(Timestamp::now()).is_none());
+        let (at, course) = f.aircraft(Timestamp::now()).unwrap();
+        assert!((at.lat - 48.14).abs() < 0.01 && (course - 40.37).abs() < 0.01);
+        assert!(fake.calls.lock().unwrap()[1].ends_with("/callsign/DAL300"));
+        let off = FlightsConfig {
+            flightstats: false,
+            ..FlightsConfig::default()
+        };
+        let fake = http(
+            DAL300_ADSBFI,
+            None,
+            Some(flightstats::tests::DL300_EN_ROUTE),
+        );
+        let f = find(&fake, &off, &dl300(), Timestamp::now(), &Days::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(f.source, Source::Free);
     }
 
     #[test]
     fn unknown_flights() {
         let service = FlightService::default();
-        let http = http(None, None);
+        let http = http(NOBODY, None, None);
         assert_eq!(
             service.fetch(&http, &FlightsConfig::default(), &ba251()),
             Lookup::NotFound
         );
-        // Tried with the IATA and then the ICAO number.
+        // FlightStats, then adsb.fi.
         assert_eq!(http.calls.lock().unwrap().len(), 2);
     }
 
     #[test]
     fn keyed_data() {
         let _it = scoped(Lang::It);
-        let http = http(None, Some(sources::tests::AERODATABOX));
+        let http = http(NOBODY, Some(sources::tests::AERODATABOX), None);
         let now: Timestamp = "2026-12-13T00:10:00Z".parse().unwrap();
-        let f = find(&http, &keyed(), &ba251(), now).unwrap().unwrap();
+        let f = find(&http, &keyed(), &ba251(), now, &Days::default())
+            .unwrap()
+            .unwrap();
         assert_eq!(f.source, Source::AeroDataBox);
         assert_eq!(f.origin.gate.as_deref(), Some("C54"));
         assert_eq!(f.status(), ("In volo – In orario".to_owned(), Tone::Good));
@@ -664,20 +867,28 @@ mod tests {
     }
 
     #[test]
-    fn keyed_falls_back_to_free() {
-        let http = http(Some(sources::tests::ADSBDB), None);
-        let f = find(&http, &keyed(), &ba251(), Timestamp::now())
-            .unwrap()
-            .unwrap();
-        assert_eq!(f.source, Source::Free);
+    fn keyed_falls_back_to_flightstats() {
+        let http = http(NOBODY, None, Some(flightstats::tests::DL300_EN_ROUTE));
+        let f = find(
+            &http,
+            &keyed(),
+            &dl300(),
+            Timestamp::now(),
+            &Days::default(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(f.source, Source::FlightStats);
     }
 
     #[test]
     fn delays() {
         let _it = scoped(Lang::It);
-        let http = http(None, Some(sources::tests::AERODATABOX));
+        let http = http(NOBODY, Some(sources::tests::AERODATABOX), None);
         let now: Timestamp = "2026-12-13T00:10:00Z".parse().unwrap();
-        let mut f = find(&http, &keyed(), &ba251(), now).unwrap().unwrap();
+        let mut f = find(&http, &keyed(), &ba251(), now, &Days::default())
+            .unwrap()
+            .unwrap();
         f.destination.expected = f.destination.scheduled.map(|m| Moment {
             utc: m.utc + SignedDuration::from_mins(50),
             ..m

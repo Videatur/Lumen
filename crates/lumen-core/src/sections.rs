@@ -48,6 +48,7 @@ pub fn build_sections(mut items: Vec<SearchItem>) -> Vec<Section> {
         ItemKind::Knowledge,
         ItemKind::Definition,
         ItemKind::Flight,
+        ItemKind::Stock,
         ItemKind::Clock,
         ItemKind::Application,
         ItemKind::Command,

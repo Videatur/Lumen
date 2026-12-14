@@ -4,6 +4,9 @@
 //! Records are decoded from raw bytes with bounds checks instead of pointer
 //! casts, so a malformed buffer can never cause undefined behaviour.
 
+/// `USN_REASON_DATA_OVERWRITE | USN_REASON_DATA_EXTEND |
+/// USN_REASON_DATA_TRUNCATION`: the content changed.
+pub const REASON_DATA_CHANGE: u32 = 0x0000_0007;
 /// `USN_REASON_FILE_CREATE`
 pub const REASON_FILE_CREATE: u32 = 0x0000_0100;
 /// `USN_REASON_FILE_DELETE`
@@ -23,6 +26,9 @@ pub struct UsnRecord {
     pub reason: u32,
     pub attributes: u32,
     pub name: String,
+    /// When the change was logged, as a `FILETIME`; 0 in an MFT
+    /// enumeration.
+    pub time: u64,
 }
 
 impl UsnRecord {
@@ -58,7 +64,7 @@ fn parse_one(rec: &[u8]) -> Option<UsnRecord> {
         _ => return None,
     };
     let usn = i64_at(rec, rest)?;
-    // rest + 8: TimeStamp
+    let time = u64_at(rec, rest + 8)?;
     let reason = u32_at(rec, rest + 16)?;
     // rest + 20: SourceInfo, rest + 24: SecurityId
     let attributes = u32_at(rec, rest + 28)?;
@@ -78,6 +84,7 @@ fn parse_one(rec: &[u8]) -> Option<UsnRecord> {
         reason,
         attributes,
         name: String::from_utf16_lossy(&units),
+        time,
     })
 }
 
@@ -112,6 +119,7 @@ pub(crate) fn encode_v2(id: u64, parent: u64, reason: u32, attributes: u32, name
     rec[8..16].copy_from_slice(&id.to_le_bytes());
     rec[16..24].copy_from_slice(&parent.to_le_bytes());
     rec[24..32].copy_from_slice(&42i64.to_le_bytes());
+    rec[32..40].copy_from_slice(&7u64.to_le_bytes());
     rec[40..44].copy_from_slice(&reason.to_le_bytes());
     rec[52..56].copy_from_slice(&attributes.to_le_bytes());
     rec[56..58].copy_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
@@ -133,6 +141,7 @@ mod tests {
         assert_eq!(recs[0].name, "Città");
         assert!(recs[0].is_dir());
         assert_eq!(recs[0].usn, 42);
+        assert_eq!(recs[0].time, 7);
         assert_eq!(recs[1].parent, 100);
         assert_eq!(recs[1].reason, REASON_FILE_DELETE);
         assert!(!recs[1].is_dir());

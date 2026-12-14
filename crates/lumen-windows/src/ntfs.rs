@@ -5,27 +5,33 @@
 //!   a full drive is listed in seconds without opening a single directory.
 //! * `FSCTL_READ_USN_JOURNAL`, with `BytesToWaitFor = 1`, blocks until the
 //!   file system logs a change and returns it: creations, deletions and
-//!   renames reach the index in real time.
+//!   renames and changes of content reach the index in real time.
+//! * The master file table itself, read once before the enumeration,
+//!   gives each file's last modification time (see [`NtfsVolume::read_times`]).
 //!
 //! Opening a volume (`\\.\C:`) requires administrator rights.
 
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 
+use lumen_core::file_date::unix_of_filetime;
+use lumen_core::file_index::mft;
 use lumen_core::file_index::usn::{
-    self, REASON_FILE_CREATE, REASON_FILE_DELETE, REASON_RENAME_NEW_NAME,
+    self, REASON_DATA_CHANGE, REASON_FILE_CREATE, REASON_FILE_DELETE, REASON_RENAME_NEW_NAME,
 };
 use lumen_core::file_index::{IndexEvent, VolumeId};
 use lumen_core::{Error, Result};
 use windows::Win32::Foundation::{ERROR_HANDLE_EOF, GENERIC_READ, HANDLE};
 use windows::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAGS_AND_ATTRIBUTES,
+    BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_BEGIN, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_FLAGS_AND_ATTRIBUTES,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
-    OPEN_EXISTING,
+    OPEN_EXISTING, ReadFile, SetFilePointerEx,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
-    FSCTL_ENUM_USN_DATA, FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL, MFT_ENUM_DATA_V0,
-    READ_USN_JOURNAL_DATA_V0, USN_JOURNAL_DATA_V0,
+    FSCTL_ENUM_USN_DATA, FSCTL_GET_NTFS_VOLUME_DATA, FSCTL_QUERY_USN_JOURNAL,
+    FSCTL_READ_USN_JOURNAL, MFT_ENUM_DATA_V0, NTFS_VOLUME_DATA_BUFFER, READ_USN_JOURNAL_DATA_V0,
+    USN_JOURNAL_DATA_V0,
 };
 use windows::core::HSTRING;
 
@@ -34,6 +40,52 @@ use crate::volumes::DriveInfo;
 
 /// Output buffer size for both IOCTLs (a few thousand records per call).
 const BUFFER_WORDS: usize = 128 * 1024; // 1 MiB of u64
+
+/// Bytes of the master file table read at a time.
+const MFT_CHUNK: usize = 8 << 20;
+/// Alignment of unbuffered volume reads (a multiple of any sector size).
+const SECTOR_ALIGN: usize = 4096;
+
+/// A buffer aligned for unbuffered reads.
+struct AlignedBuffer {
+    storage: Vec<u8>,
+    start: usize,
+    len: usize,
+}
+
+impl AlignedBuffer {
+    fn new(len: usize) -> Self {
+        let storage = vec![0u8; len + SECTOR_ALIGN];
+        let start = storage.as_ptr().align_offset(SECTOR_ALIGN);
+        Self {
+            storage,
+            start,
+            len,
+        }
+    }
+
+    fn get_mut(&mut self, len: usize) -> &mut [u8] {
+        &mut self.storage[self.start..self.start + len.min(self.len)]
+    }
+}
+
+/// Reads `buffer.len()` bytes at `offset` of an unbuffered volume handle.
+fn read_at(handle: &OwnedHandle, offset: u64, buffer: &mut [u8]) -> Result<()> {
+    let offset = i64::try_from(offset).map_err(|_| Error::Platform("MFT offset".into()))?;
+    // SAFETY: `handle` is a live volume handle; no out-pointer is passed.
+    unsafe { SetFilePointerEx(raw(handle), offset, None, FILE_BEGIN) }
+        .map_err(|e| win_err("SetFilePointerEx", &e))?;
+    let mut read = 0u32;
+    // SAFETY: the buffer is valid for its length and sector aligned, as
+    // FILE_FLAG_NO_BUFFERING requires; the call is synchronous.
+    unsafe { ReadFile(raw(handle), Some(buffer), Some(&raw mut read), None) }
+        .map_err(|e| win_err("ReadFile($MFT)", &e))?;
+    if read as usize == buffer.len() {
+        Ok(())
+    } else {
+        Err(Error::Platform("short read of the MFT".into()))
+    }
+}
 
 /// Where to resume reading the change journal after the initial scan.
 #[derive(Debug, Clone, Copy)]
@@ -165,8 +217,118 @@ impl NtfsVolume {
         }
     }
 
+    /// The last modification time of every file, in Unix seconds, indexed
+    /// by MFT record number (0 = unknown): read straight from the master
+    /// file table, a few hundred MB read sequentially, without opening a
+    /// file. NTFS keeps the time only there; `FSCTL_ENUM_USN_DATA` lacks it.
+    ///
+    /// A reader thread fills one buffer while this one parses the other,
+    /// so the disk never waits for the parsing.
+    pub(crate) fn read_times(&self) -> Result<Vec<u32>> {
+        let started = std::time::Instant::now();
+        // A handle of its own: the enumeration uses `self.handle` meanwhile.
+        let handle = open(
+            &format!(r"\\.\{}:", self.drive.letter),
+            GENERIC_READ.0,
+            FILE_FLAG_NO_BUFFERING | FILE_FLAG_SEQUENTIAL_SCAN,
+        )?;
+        let mut out = vec![0u64; size_of::<NTFS_VOLUME_DATA_BUFFER>().div_ceil(8)];
+        ioctl::<()>(&handle, FSCTL_GET_NTFS_VOLUME_DATA, None, &mut out)
+            .map_err(|e| win_err("FSCTL_GET_NTFS_VOLUME_DATA", &e))?;
+        // SAFETY: the kernel filled an NTFS_VOLUME_DATA_BUFFER at the start of
+        // this 8-byte aligned buffer, which is large enough for it.
+        let data = unsafe { out.as_ptr().cast::<NTFS_VOLUME_DATA_BUFFER>().read() };
+        let cluster = data.BytesPerCluster as usize;
+        let record = data.BytesPerFileRecordSegment as usize;
+        let records = usize::try_from(data.MftValidDataLength).unwrap_or(0) / record.max(1);
+        if cluster == 0 || record < 512 || !MFT_CHUNK.is_multiple_of(record) {
+            return Err(Error::Platform(format!(
+                "unexpected NTFS geometry: cluster {cluster}, record {record}"
+            )));
+        }
+        let cluster_u64 = cluster as u64;
+
+        // Record 0 is the $MFT itself: its $DATA runs say where the rest is.
+        let first = record.next_multiple_of(cluster).max(SECTOR_ALIGN);
+        let mut buffer = AlignedBuffer::new(MFT_CHUNK.max(first));
+        let start = u64::try_from(data.MftStartLcn).unwrap_or(0) * cluster_u64;
+        let head = buffer.get_mut(first);
+        read_at(&handle, start, head)?;
+        let head = &mut head[..record];
+        if !mft::apply_fixup(head) {
+            return Err(Error::Platform("record 0 of the MFT is unreadable".into()));
+        }
+        let runs = mft::data_runs(head)
+            .ok_or_else(|| Error::Platform("the MFT has no data runs".into()))?;
+
+        // The reads, in record order, up to the last valid record.
+        let mut reads: Vec<(u64, usize)> = Vec::new();
+        let mut planned = 0usize;
+        let chunk_clusters = (MFT_CHUNK / cluster).max(1) as u64;
+        'plan: for (lcn, clusters) in runs {
+            let mut done = 0u64;
+            while done < clusters {
+                if planned >= records * record {
+                    break 'plan;
+                }
+                let count = chunk_clusters.min(clusters - done);
+                let bytes = usize::try_from(count * cluster_u64).unwrap_or(MFT_CHUNK);
+                reads.push(((lcn + done) * cluster_u64, bytes));
+                planned += bytes;
+                done += count;
+            }
+        }
+
+        let (full_tx, full_rx) = std::sync::mpsc::sync_channel::<(AlignedBuffer, usize)>(1);
+        let (empty_tx, empty_rx) = std::sync::mpsc::sync_channel::<AlignedBuffer>(2);
+        let _ = empty_tx.send(buffer);
+        let _ = empty_tx.send(AlignedBuffer::new(MFT_CHUNK));
+        let mut times = vec![0u32; records];
+        let mut next_record = 0usize;
+        let read = std::thread::scope(|scope| {
+            let reader = scope.spawn(move || -> Result<()> {
+                for (offset, bytes) in reads {
+                    let Ok(mut buffer) = empty_rx.recv() else {
+                        break;
+                    };
+                    read_at(&handle, offset, buffer.get_mut(bytes))?;
+                    if full_tx.send((buffer, bytes)).is_err() {
+                        break;
+                    }
+                }
+                Ok(())
+            });
+            for (mut buffer, bytes) in full_rx {
+                for rec in buffer.get_mut(bytes).chunks_exact_mut(record) {
+                    if next_record >= records {
+                        break;
+                    }
+                    if mft::apply_fixup(rec)
+                        && let Some(time) = mft::modified_time(rec)
+                    {
+                        times[next_record] = unix_of_filetime(time);
+                    }
+                    next_record += 1;
+                }
+                let _ = empty_tx.send(buffer);
+            }
+            reader
+                .join()
+                .unwrap_or_else(|_| Err(Error::Platform("MFT reader panicked".into())))
+        });
+        read?;
+        log::info!(
+            "{}: modification times of {next_record} MFT records read in {:.2?}",
+            self.drive.root(),
+            started.elapsed()
+        );
+        Ok(times)
+    }
+
     /// Lists every file and directory of the volume through `emit`, then
-    /// returns where the change journal should be followed from.
+    /// returns where the change journal should be followed from. The
+    /// modification times are read from the MFT at the same time and sent
+    /// in one block after the names, before the end of the scan.
     pub(crate) fn scan(
         &self,
         emit: &mut dyn FnMut(Vec<IndexEvent>) -> bool,
@@ -180,6 +342,38 @@ impl NtfsVolume {
         }]) {
             return Ok(cursor);
         }
+        let (listed, times) = std::thread::scope(|scope| {
+            let times = scope.spawn(|| self.read_times());
+            let listed = self.enumerate(cursor, emit);
+            (listed, times.join())
+        });
+        if !listed? {
+            return Ok(cursor);
+        }
+        match times {
+            Ok(Ok(times)) => {
+                if !emit(vec![IndexEvent::Times { volume, times }]) {
+                    return Ok(cursor);
+                }
+            }
+            Ok(Err(err)) => log::warn!(
+                "{}: no modification times, dates unknown: {err}",
+                self.drive.root()
+            ),
+            Err(_) => log::error!("{}: the MFT time reader panicked", self.drive.root()),
+        }
+        emit(vec![IndexEvent::Ready { volume }]);
+        Ok(cursor)
+    }
+
+    /// Sends every name of the MFT through `emit`; false when `emit`
+    /// asked to stop.
+    fn enumerate(
+        &self,
+        cursor: Option<JournalCursor>,
+        emit: &mut dyn FnMut(Vec<IndexEvent>) -> bool,
+    ) -> Result<bool> {
+        let volume = self.drive.volume;
         let mut request = MFT_ENUM_DATA_V0 {
             StartFileReferenceNumber: 0,
             LowUsn: 0,
@@ -212,21 +406,21 @@ impl NtfsVolume {
                     id: r.id,
                     parent: r.parent,
                     is_dir: r.is_dir(),
+                    modified: 0,
                     name: r.name,
                 })
                 .collect();
             total += batch.len();
             if !emit(batch) {
-                return Ok(cursor);
+                return Ok(false);
             }
         }
-        emit(vec![IndexEvent::Ready { volume }]);
         log::info!(
             "{}: {total} entries read from the MFT in {:.2?}",
             self.drive.root(),
             started.elapsed()
         );
-        Ok(cursor)
+        Ok(true)
     }
 
     /// Blocks forever, turning journal records into events. Returns when
@@ -248,7 +442,10 @@ impl NtfsVolume {
         loop {
             let request = READ_USN_JOURNAL_DATA_V0 {
                 StartUsn: cursor.next_usn,
-                ReasonMask: REASON_FILE_CREATE | REASON_FILE_DELETE | REASON_RENAME_NEW_NAME,
+                ReasonMask: REASON_FILE_CREATE
+                    | REASON_FILE_DELETE
+                    | REASON_RENAME_NEW_NAME
+                    | REASON_DATA_CHANGE,
                 ReturnOnlyOnClose: 0,
                 Timeout: 0,
                 // Block until at least one record is available.
@@ -267,23 +464,42 @@ impl NtfsVolume {
                 return Err(Error::Platform("short USN journal read".into()));
             };
             cursor.next_usn = i64::from_le_bytes(next.try_into().unwrap_or_default());
-            let batch: Vec<IndexEvent> = usn::records(&bytes[8..])
+            let mut batch: Vec<IndexEvent> = usn::records(&bytes[8..])
                 .filter_map(|r| {
                     if r.reason & REASON_FILE_DELETE != 0 {
                         Some(IndexEvent::Remove { volume, id: r.id })
                     } else if r.reason & (REASON_FILE_CREATE | REASON_RENAME_NEW_NAME) != 0 {
+                        // A rename keeps the time the file had (0).
+                        let created = r.reason & (REASON_FILE_CREATE | REASON_DATA_CHANGE) != 0;
                         Some(IndexEvent::Upsert {
                             volume,
                             id: r.id,
                             parent: r.parent,
                             is_dir: r.is_dir(),
+                            modified: if created { unix_of_filetime(r.time) } else { 0 },
                             name: r.name,
+                        })
+                    } else if r.reason & REASON_DATA_CHANGE != 0 {
+                        Some(IndexEvent::Touch {
+                            volume,
+                            id: r.id,
+                            modified: unix_of_filetime(r.time),
                         })
                     } else {
                         None
                     }
                 })
                 .collect();
+            // A file written many times in a row: only its last time counts.
+            let mut touched = std::collections::HashSet::new();
+            let mut keep = vec![true; batch.len()];
+            for (i, event) in batch.iter().enumerate().rev() {
+                if let IndexEvent::Touch { id, .. } = event {
+                    keep[i] = touched.insert(*id);
+                }
+            }
+            let mut flags = keep.into_iter();
+            batch.retain(|_| flags.next().unwrap_or(true));
             if batch.is_empty() {
                 continue;
             }

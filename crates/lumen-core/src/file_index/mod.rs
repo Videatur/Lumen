@@ -28,6 +28,7 @@
 //! Downloads, Documents, ...) beat system and tool folders even when
 //! thousands of names there match as well.
 
+pub mod mft;
 pub mod protocol;
 pub mod usn;
 
@@ -38,7 +39,8 @@ use std::path::PathBuf;
 
 use memchr::memmem;
 
-use crate::file_filter::{FileFilter, FileType, Filters, Hidden, Place};
+use crate::file_date::DateRange;
+use crate::file_filter::{FileFilter, FileKind, FileType, Filters, Hidden, Place};
 use crate::matcher::{self, Query};
 use crate::platform::FileHit;
 
@@ -62,6 +64,22 @@ pub enum IndexEvent {
         parent: u64,
         name: String,
         is_dir: bool,
+        /// Last modification, in seconds since the Unix epoch; 0 when
+        /// unknown, which keeps the time of an entry already indexed.
+        modified: u32,
+    },
+    /// The modification times of a whole volume, by MFT record number
+    /// (0 = unknown), sent after its names; they fill the entries whose
+    /// time is still unknown.
+    Times {
+        volume: VolumeId,
+        times: Vec<u32>,
+    },
+    /// The content of a file changed at `modified` (Unix seconds).
+    Touch {
+        volume: VolumeId,
+        id: u64,
+        modified: u32,
     },
     Remove {
         volume: VolumeId,
@@ -123,12 +141,13 @@ pub struct MemoryStats {
     pub lower_names: usize,
     pub entries: usize,
     pub id_slots: usize,
+    pub times: usize,
 }
 
 impl MemoryStats {
     /// Total bytes.
     pub fn total(&self) -> usize {
-        self.names + self.lower_names + self.entries + self.id_slots
+        self.names + self.lower_names + self.entries + self.id_slots + self.times
     }
 }
 
@@ -138,7 +157,7 @@ impl std::fmt::Display for MemoryStats {
         let mb = |b: usize| b as f64 / (1024.0 * 1024.0);
         write!(
             f,
-            "{} files, {:.1} MB ({} B/file): lower-case names {:.1} MB, original names {:.1} MB, entries {:.1} MB, id slots {:.1} MB",
+            "{} files, {:.1} MB ({} B/file): lower-case names {:.1} MB, original names {:.1} MB, entries {:.1} MB, id slots {:.1} MB, times {:.1} MB",
             self.files,
             mb(self.total()),
             self.total().checked_div(self.files).unwrap_or(0),
@@ -146,6 +165,7 @@ impl std::fmt::Display for MemoryStats {
             mb(self.names),
             mb(self.entries),
             mb(self.id_slots),
+            mb(self.times),
         )
     }
 }
@@ -178,6 +198,9 @@ pub struct FileIndex {
     /// Original spellings and case bitmasks (see [`CASE_MASK`]).
     names: Vec<u8>,
     entries: Vec<Entry>,
+    /// Last modification of each entry (same index), in Unix seconds;
+    /// 0 when unknown. Kept apart so that `Entry` stays 32 bytes.
+    modified: Vec<u32>,
     volumes: HashMap<VolumeId, Volume>,
     dead: usize,
     /// Lower-case path fragments that hide a result, e.g. `\$recycle.bin\`.
@@ -417,7 +440,27 @@ impl FileIndex {
                 parent,
                 name,
                 is_dir,
-            } => self.upsert(volume, id, parent, &name, is_dir),
+                modified,
+            } => self.upsert(volume, id, parent, &name, is_dir, modified),
+            IndexEvent::Times { volume, times } => {
+                for (entry, modified) in self.entries.iter().zip(&mut self.modified) {
+                    if entry.volume == volume
+                        && *modified == 0
+                        && let Some(&time) = record_of(entry.id).and_then(|r| times.get(r))
+                    {
+                        *modified = time;
+                    }
+                }
+            }
+            IndexEvent::Touch {
+                volume,
+                id,
+                modified,
+            } => {
+                if let Some(index) = self.lookup(volume, id) {
+                    self.modified[index] = modified;
+                }
+            }
             IndexEvent::Remove { volume, id } => {
                 if let Some(index) = self.lookup(volume, id) {
                     self.set_slot(volume, id, 0);
@@ -466,7 +509,15 @@ impl FileIndex {
         v.slots[record] = value;
     }
 
-    fn upsert(&mut self, volume: VolumeId, id: u64, parent: u64, name: &str, is_dir: bool) {
+    fn upsert(
+        &mut self,
+        volume: VolumeId,
+        id: u64,
+        parent: u64,
+        name: &str,
+        is_dir: bool,
+        mut modified: u32,
+    ) {
         if name.is_empty()
             || name.contains('\n')
             || name.len() > usize::from(u16::MAX)
@@ -475,9 +526,13 @@ impl FileIndex {
             return;
         }
         if let Some(index) = self.lookup(volume, id) {
+            if modified == 0 {
+                modified = self.modified[index];
+            }
             let old = self.entries[index];
             if old.parent == parent && *self.name(&old) == *name && (old.flags & DIR != 0) == is_dir
             {
+                self.modified[index] = modified;
                 return;
             }
             self.kill(index);
@@ -521,6 +576,10 @@ impl FileIndex {
             self.entries
                 .reserve_exact(growth(self.entries.len(), ready));
         }
+        if self.modified.len() == self.modified.capacity() {
+            self.modified
+                .reserve_exact(growth(self.modified.len(), ready));
+        }
         let mut flags = if is_dir { DIR } else { 0 };
         if same_case {
             flags |= SAME_CASE;
@@ -537,6 +596,7 @@ impl FileIndex {
             volume,
             flags,
         });
+        self.modified.push(modified);
         self.set_slot(volume, id, slot);
     }
 
@@ -652,6 +712,7 @@ impl FileIndex {
                 names_end += len;
             }
             self.entries[kept] = entry;
+            self.modified[kept] = self.modified[index];
             kept += 1;
             self.set_slot(
                 entry.volume,
@@ -662,6 +723,7 @@ impl FileIndex {
         lower.truncate(lower_end);
         names.truncate(names_end);
         self.entries.truncate(kept);
+        self.modified.truncate(kept);
         self.dead = 0;
         // Whole names (UTF-8 sequences between separators) were moved, so
         // the arena is still valid UTF-8.
@@ -670,6 +732,7 @@ impl FileIndex {
         self.lower.shrink_to_fit();
         self.names.shrink_to_fit();
         self.entries.shrink_to_fit();
+        self.modified.shrink_to_fit();
         for volume in self.volumes.values_mut() {
             volume.slots.shrink_to_fit();
         }
@@ -687,6 +750,7 @@ impl FileIndex {
                 .values()
                 .map(|v| v.slots.capacity() * size_of::<u32>())
                 .sum(),
+            times: self.modified.capacity() * size_of::<u32>(),
         }
     }
 
@@ -896,6 +960,10 @@ impl FileIndex {
         }
         let filter = filters.kind.as_ref();
         let (hidden_types, hidden_places) = (filters.hidden_types(), filters.hidden_places());
+        let dated = filters.modified;
+        // Folders change whenever their content does: by date, only files,
+        // unless folders are asked for.
+        let dated_dirs = matches!(filter, Some(FileFilter::Kind(FileKind::Folders)));
         let folder = match &filters.folder {
             Some(path) => match self.find_dir(path) {
                 Some(found) => Some(found),
@@ -940,16 +1008,22 @@ impl FileIndex {
             if entry.flags & DEAD != 0 {
                 continue;
             }
-            let lower_name = self.lower_name(entry);
             let is_dir = entry.flags & DIR != 0;
+            if let Some(range) = dated
+                && (!range.contains(self.modified[index]) || (is_dir && !dated_dirs))
+            {
+                continue;
+            }
+            let lower_name = self.lower_name(entry);
             if filter.is_some_and(|f| !f.matches(lower_name, is_dir))
                 || (hidden_types && filters.hidden.hides_type(FileType::of(lower_name, is_dir)))
             {
                 continue;
             }
-            let score = match query {
-                Some(query) => matcher::score_lower(query, lower_name),
-                None => Some(unfiltered_score(lower_name)),
+            let score = match (query, dated) {
+                (Some(query), _) => matcher::score_lower(query, lower_name),
+                (None, Some(range)) => Some(recency_score(range, self.modified[index])),
+                (None, None) => Some(unfiltered_score(lower_name)),
             };
             let Some(score) = score else {
                 continue;
@@ -1024,6 +1098,16 @@ fn unfiltered_score(lower_name: &str) -> u32 {
     600 - length
 }
 
+/// Score of a file listed by date alone: the most recent first, from 600
+/// (now or the end of the range) down to 200 (its start).
+fn recency_score(range: DateRange, modified: u32) -> u32 {
+    let span = u64::from(range.to.saturating_sub(range.from).max(1));
+    let age = u64::from(range.to.saturating_sub(modified)).min(span);
+    #[allow(clippy::cast_possible_truncation, reason = "at most 400")]
+    let penalty = (age * 400 / span) as u32;
+    600 - penalty
+}
+
 /// Deep paths are rarely what the user means.
 fn adjust_for_path(score: u32, lower_path: &str) -> u32 {
     let mut score = i64::from(score);
@@ -1050,7 +1134,83 @@ mod tests {
             parent,
             name: name.to_owned(),
             is_dir,
+            modified: 0,
         }
+    }
+
+    #[test]
+    fn times_fill_unknown_dates() {
+        let mut index = sample();
+        index.apply(IndexEvent::Touch {
+            volume: 2,
+            id: 15,
+            modified: 900,
+        });
+        let mut times = vec![0u32; 24];
+        times[13] = 1_200;
+        times[15] = 1_200;
+        index.apply(IndexEvent::Times { volume: 2, times });
+        let range = |from, to| Filters {
+            modified: Some(DateRange { from, to }),
+            ..Filters::default()
+        };
+        let hits = scoped(&index, "", &range(1_100, 1_300));
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!(hits[0].ends_with("2026.pdf"));
+        // A time already known (from the journal) is kept.
+        assert_eq!(scoped(&index, "", &range(800, 1_000)).len(), 1);
+    }
+
+    #[test]
+    fn modification_dates() {
+        let names = |index: &FileIndex, q: &str, f: &Filters| -> Vec<String> {
+            scoped(index, q, f)
+                .iter()
+                .map(|p| p.rsplit('\\').next().unwrap_or_default().to_owned())
+                .collect()
+        };
+        let mut index = sample();
+        let touch = |id, modified| IndexEvent::Touch {
+            volume: 2,
+            id,
+            modified,
+        };
+        index.apply(IndexEvent::Upsert {
+            volume: 2,
+            id: 30,
+            parent: 12,
+            name: "relazione.docx".into(),
+            is_dir: false,
+            modified: 1_000,
+        });
+        index.apply(touch(13, 2_000));
+        // A rename keeps the time; a folder is not listed by date.
+        index.apply(upsert(13, 12, "Data 2026.pdf", false));
+        index.apply(touch(12, 1_500));
+        let range = |from, to| Filters {
+            modified: Some(DateRange { from, to }),
+            ..Filters::default()
+        };
+        assert_eq!(
+            names(&index, "", &range(500, 3_000)),
+            ["Data 2026.pdf", "relazione.docx"]
+        );
+        assert_eq!(names(&index, "", &range(1_500, 3_000)), ["Data 2026.pdf"]);
+        assert_eq!(
+            names(&index, "relazione", &range(1_500, 3_000)),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            names(&index, "relazione", &range(0, 1_001)),
+            ["relazione.docx"]
+        );
+        let folders = Filters {
+            kind: Some(FileFilter::Kind(FileKind::Folders)),
+            ..range(1_000, 2_000)
+        };
+        assert_eq!(names(&index, "", &folders), ["Downloads"]);
+        index.compact();
+        assert_eq!(names(&index, "", &range(1_500, 3_000)), ["Data 2026.pdf"]);
     }
 
     fn sample() -> FileIndex {
@@ -1193,18 +1353,14 @@ mod tests {
         assert!(only_pdf[0].ends_with("2026.pdf"));
         assert_eq!(filtered(&index, "data", &pdf), only_pdf);
         assert!(filtered(&index, "cache", &pdf).is_empty());
-        let folders = filtered(
-            &index,
-            "",
-            &FileFilter::Kind(crate::file_filter::FileKind::Folders),
-        );
+        let folders = filtered(&index, "", &FileFilter::Kind(FileKind::Folders));
         assert!(folders.iter().any(|p| p == r"C:\Users\mario\Downloads"));
         assert!(
             !folders
                 .iter()
                 .any(|p| PathBuf::from(p).extension().is_some_and(|e| e == "pdf"))
         );
-        let docs = FileFilter::Kind(crate::file_filter::FileKind::Documents);
+        let docs = FileFilter::Kind(FileKind::Documents);
         assert_eq!(filtered(&index, "anal", &docs), only_pdf);
     }
 

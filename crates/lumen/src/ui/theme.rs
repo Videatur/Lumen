@@ -23,6 +23,9 @@ pub const WEATHER_MIN_HEIGHT: f32 = 420.0;
 pub const WIKI_MIN_HEIGHT: f32 = 500.0;
 /// Height of the list while a flight is selected (map, airports, times).
 pub const FLIGHT_MIN_HEIGHT: f32 = 470.0;
+/// Height of the list while a stock is selected (chart and figures); not
+/// above the tallest panel, so the window never grows for it.
+pub const STOCK_MIN_HEIGHT: f32 = 420.0;
 /// The tallest the window gets (the list at its tallest), which must fit
 /// on screen wherever the user dragged the window.
 pub const MAX_WINDOW_HEIGHT: f32 = INPUT_HEIGHT

@@ -87,6 +87,16 @@ pub fn bearing(a: LatLon, b: LatLon) -> f64 {
     (y.atan2(x).to_degrees() + 360.0) % 360.0
 }
 
+/// The point reached from `from` after `km` along the initial course
+/// `course` (degrees from north).
+pub fn travel(from: LatLon, course: f64, km: f64) -> LatLon {
+    let (la1, lo1) = (from.lat.to_radians(), from.lon.to_radians());
+    let (d, c) = (km / EARTH_RADIUS_KM, course.to_radians());
+    let la2 = (la1.sin() * d.cos() + la1.cos() * d.sin() * c.cos()).asin();
+    let lo2 = lo1 + (c.sin() * d.sin() * la1.cos()).atan2(d.cos() - la1.sin() * la2.sin());
+    LatLon::new(la2.to_degrees(), unwrap_lon(from.lon, lo2.to_degrees()))
+}
+
 /// The coastlines of the land masses (Natural Earth 1:110m, public
 /// domain), one closed ring of (longitude, latitude) per polygon.
 pub fn land() -> &'static [Vec<(f32, f32)>] {

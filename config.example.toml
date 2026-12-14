@@ -60,6 +60,11 @@ city = "Roma"               # place used by a bare "weather"; data from Open-Met
 enabled = true
 aerodatabox_key = ""        # optional AeroDataBox key: status, terminals, gates and times (empty = free data only)
 aerodatabox_service = "api.market"  # where the key comes from: "api.market" or "rapidapi"
+flightstats = true          # read the public FlightStats pages (personal use only; their terms forbid automated access)
+
+[stocks]
+enabled = true
+finnhub_key = ""            # optional free Finnhub key: adds the P/E of US stocks (empty = no P/E)
 
 [notes]
 hotkey = "alt+n"            # shows or hides the notes window; empty for none

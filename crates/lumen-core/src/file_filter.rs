@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
+use crate::file_date::DateRange;
 use crate::i18n;
 
 /// A family of file types with a translated name.
@@ -325,12 +326,15 @@ pub struct Filters {
     /// overrides them: with a type tag (`pdf`) the hidden types are
     /// shown, inside a tagged folder the hidden places are.
     pub hidden: Hidden,
+    /// Only files modified in this range ("file di ieri"); folders only
+    /// with the folders tag.
+    pub modified: Option<DateRange>,
 }
 
 impl Filters {
     /// No tag (whatever [`Self::hidden`] holds).
     pub fn is_empty(&self) -> bool {
-        self.kind.is_none() && self.folder.is_none()
+        self.kind.is_none() && self.folder.is_none() && self.modified.is_none()
     }
 
     /// Only folders, inside `folder` when given: the `/` search.
@@ -339,6 +343,7 @@ impl Filters {
             kind: Some(FileFilter::Kind(FileKind::Folders)),
             folder,
             hidden: Hidden::default(),
+            modified: None,
         }
     }
 

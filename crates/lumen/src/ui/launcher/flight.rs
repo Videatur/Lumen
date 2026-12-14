@@ -41,6 +41,12 @@ impl Launcher {
             let http = state.http.clone();
             let config = state.config.flights.clone();
             self.flight_loading = Some(number.clone());
+            // Open the connection during the pause in typing.
+            let (warm_service, warm_http, warm_config) =
+                (service.clone(), http.clone(), config.clone());
+            cx.background_executor()
+                .spawn(async move { warm_service.warm_up(warm_http.as_ref(), &warm_config) })
+                .detach();
             let wanted = code.clone();
             self.flight_task = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(FLIGHT_DEBOUNCE).await;
@@ -170,6 +176,7 @@ fn render_ready(f: &Flight) -> impl IntoElement + use<> {
             | flight::Phase::Diverted
     );
     let arrived = f.phase == flight::Phase::Landed;
+    let show_airports = f.route_known || !f.origin.code.is_empty();
     let remaining = f.remaining(now).map(|(left, estimated)| {
         let text = i18n::fill(t.remaining, flight::format_duration(left.as_secs()));
         if estimated { format!("~{text}") } else { text }
@@ -208,7 +215,8 @@ fn render_ready(f: &Flight) -> impl IntoElement + use<> {
         .child(render_map(f, now))
         .child(header)
         .child(rule())
-        .child(airports)
+        .when(show_airports, |d| d.child(airports))
+        .when(!show_airports, |d| d.child(render_route_unknown()))
         .when(has_times, |d| d.child(rule()).child(times))
         .when(!has_times, |d| {
             d.when_some(remaining, |d, r| {
@@ -281,6 +289,16 @@ fn render_header(f: &Flight) -> impl IntoElement + use<> {
         )
 }
 
+/// Only the live aircraft is known (`adsb.fi`), not its route.
+fn render_route_unknown() -> impl IntoElement + use<> {
+    div()
+        .px_5()
+        .py_3()
+        .text_size(px(13.))
+        .text_color(theme::muted())
+        .child(flight::text().route_unknown)
+}
+
 fn time_column(
     today: flight::Date,
     label: &'static str,
@@ -324,7 +342,11 @@ fn render_airport(e: &Endpoint, right: bool) -> impl IntoElement + use<> {
             div()
                 .text_size(px(34.))
                 .font_weight(gpui::FontWeight::BOLD)
-                .child(e.code.clone()),
+                .child(if e.code.is_empty() {
+                    "?".to_owned()
+                } else {
+                    e.code.clone()
+                }),
         )
         .children(
             lines
@@ -389,17 +411,64 @@ impl View {
 const OCEAN: u32 = 0x16_22_30_ff;
 const LAND: u32 = 0x2c_3a_48_ff;
 const ROUTE: u32 = 0xff_9f_0a_ff;
+/// The course ahead when the destination is unknown.
+const AHEAD: u32 = 0xff_9f_0a_80;
+/// The path flown so far.
+const FLOWN: u32 = 0xff_ff_ff_b3;
+/// Length of the course drawn ahead of an aircraft without destination.
+const AHEAD_KM: f64 = 800.0;
+
+/// A line through `points` on the map, if there are two or more.
+fn polyline(
+    points: &[LatLon],
+    width: f32,
+    view: View,
+    at: impl Fn((f32, f32)) -> gpui::Point<gpui::Pixels>,
+) -> Option<gpui::Path> {
+    if points.len() < 2 {
+        return None;
+    }
+    let mut line = PathBuilder::stroke(px(width));
+    for (i, p) in points.iter().enumerate() {
+        let xy = at(view.project(*p));
+        if i == 0 {
+            line.move_to(xy);
+        } else {
+            line.line_to(xy);
+        }
+    }
+    line.build().ok()
+}
 
 fn render_map(f: &Flight, now: flight::Timestamp) -> AnyElement {
-    let (Some(from), Some(to)) = (f.origin.location, f.destination.location) else {
-        return div().into_any_element();
-    };
-    let arc = geo::great_circle(from, to, 96);
     let aircraft = f.aircraft(now);
+    // Without a route (unknown or dropped), the map is centred on the
+    // aircraft, with the path flown and the course ahead.
+    let ends = f.origin.location.zip(f.destination.location);
+    if ends.is_none() && aircraft.is_none() {
+        return div().into_any_element();
+    }
+    let arc = ends.map_or_else(Vec::new, |(from, to)| geo::great_circle(from, to, 96));
     let mut points = arc.clone();
     points.extend(aircraft.map(|(p, _)| p));
     let view = View::fit(&points);
-    let labels = [(&f.origin, from), (&f.destination, to)].map(|(e, at)| {
+    let mut flown: Vec<LatLon> = f.flown.clone();
+    flown.extend(aircraft.filter(|_| !flown.is_empty()).map(|(p, _)| p));
+    for i in 1..flown.len() {
+        flown[i].lon = geo::unwrap_lon(flown[i - 1].lon, flown[i].lon);
+    }
+    let ahead = match aircraft {
+        Some((p, course)) if ends.is_none() => {
+            geo::great_circle(p, geo::travel(p, course, AHEAD_KM), 24)
+        }
+        _ => Vec::new(),
+    };
+    let marked: Vec<(&Endpoint, LatLon)> = [&f.origin, &f.destination]
+        .into_iter()
+        .filter_map(|e| e.location.map(|at| (e, at)))
+        .collect();
+    let dots: Vec<LatLon> = marked.iter().map(|(_, at)| *at).collect();
+    let labels = marked.into_iter().map(|(e, at)| {
         let (x, y) = view.project(at);
         let right_half = x > MAP_WIDTH / 2.0;
         div()
@@ -416,21 +485,18 @@ fn render_map(f: &Flight, now: flight::Timestamp) -> AnyElement {
         let at = |(x, y): (f32, f32)| point(origin.x + px(x), origin.y + px(y));
         window.paint_quad(gpui::fill(bounds, rgba(OCEAN)));
         paint_land(view, origin, window);
-        // The route.
-        let mut route = PathBuilder::stroke(px(2.));
-        for (i, p) in arc.iter().enumerate() {
-            let xy = at(view.project(*p));
-            if i == 0 {
-                route.move_to(xy);
-            } else {
-                route.line_to(xy);
+        // The route, the course ahead and the path flown.
+        for (line, width, color) in [
+            (&arc, 2., ROUTE),
+            (&ahead, 1.5, AHEAD),
+            (&flown, 1.5, FLOWN),
+        ] {
+            if let Some(path) = polyline(line, width, view, at) {
+                window.paint_path(path, rgba(color));
             }
         }
-        if let Ok(path) = route.build() {
-            window.paint_path(path, rgba(ROUTE));
-        }
         // The airports.
-        for p in [from, to] {
+        for &p in &dots {
             let (x, y) = view.project(p);
             for (r, color) in [(4.5_f32, 0x1c_1c_1c_ff_u32), (3.0, 0xf3_f3_f3_ff)] {
                 window.paint_quad(

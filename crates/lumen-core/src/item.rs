@@ -12,6 +12,8 @@ pub enum ItemKind {
     Weather,
     /// A flight's status.
     Flight,
+    /// A stock quote.
+    Stock,
     Clock,
     /// A timer, the stopwatch or an alarm (see [`crate::timers`]).
     Timer,
@@ -41,6 +43,7 @@ impl ItemKind {
             Self::Calculator => m.section_calculator,
             Self::Weather => m.section_weather,
             Self::Flight => crate::flight::text().section,
+            Self::Stock => crate::stocks::text().section,
             Self::Clock => crate::world_clock::text().section,
             Self::Timer => crate::timers::text().section,
             Self::Knowledge => crate::wiki::text().section,

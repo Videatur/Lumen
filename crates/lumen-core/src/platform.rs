@@ -137,4 +137,75 @@ pub trait HttpClient: Send + Sync {
             Err(crate::Error::Unsupported("HTTP request headers"))
         }
     }
+
+    /// Opens a connection to the host of `url` ahead of a request, where
+    /// connections are reused. Blocks: call it on a background thread.
+    fn warm_up(&self, _url: &str, _headers: &[(&str, &str)]) {}
+}
+
+/// A connection opened ahead of a request is kept alive by most servers
+/// for about a minute: open one to the same host at most this often.
+const WARM_UP_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Opens a connection to the host of `url` (see [`HttpClient::warm_up`])
+/// while the user is still typing, so that the request that follows does
+/// not wait for the TLS handshake (400–700 ms). At most once every
+/// [`WARM_UP_EVERY`] per host. Blocks: call it on a background thread.
+pub fn warm_up(http: &dyn HttpClient, url: &str, headers: &[(&str, &str)]) {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, PoisonError};
+    use std::time::Instant;
+
+    static LAST: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+    let host = url
+        .split_once("://")
+        .map_or(url, |(_, rest)| rest)
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    {
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        let last = last.get_or_insert_with(HashMap::new);
+        if last
+            .get(&host)
+            .is_some_and(|at| at.elapsed() < WARM_UP_EVERY)
+        {
+            return;
+        }
+        last.insert(host, Instant::now());
+    }
+    http.warm_up(url, headers);
+}
+
+#[cfg(test)]
+mod warm_up_tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<String>>);
+
+    impl HttpClient for Recorder {
+        fn get(&self, _url: &str) -> Result<Vec<u8>> {
+            Ok(Vec::new())
+        }
+
+        fn warm_up(&self, url: &str, _headers: &[(&str, &str)]) {
+            self.0.lock().unwrap().push(url.to_owned());
+        }
+    }
+
+    #[test]
+    fn once_per_host() {
+        let http = Recorder::default();
+        warm_up(&http, "https://a.warm.test/w/api.php", &[]);
+        warm_up(&http, "https://a.warm.test/other", &[]);
+        warm_up(&http, "https://b.warm.test/", &[]);
+        assert_eq!(
+            *http.0.lock().unwrap(),
+            ["https://a.warm.test/w/api.php", "https://b.warm.test/"]
+        );
+    }
 }

@@ -158,6 +158,20 @@ impl DictionaryService {
         }
     }
 
+    /// Opens the connection to the Wiktionary that will be asked first
+    /// while the word is being typed (see [`crate::platform::warm_up`]).
+    /// Blocks: call it on a background thread.
+    pub fn warm_up(&self, http: &dyn HttpClient) {
+        let lang = i18n::lang();
+        let code = if parse::supports(lang) {
+            lang.code()
+        } else {
+            "en"
+        };
+        let url = format!("https://{code}.wiktionary.org/w/api.php");
+        crate::platform::warm_up(http, &url, &[]);
+    }
+
     /// Downloads the definition of `word` and caches the outcome. Blocks
     /// (also while another download runs): call it on a background thread.
     pub fn fetch(&self, http: &dyn HttpClient, word: &str) -> Lookup {

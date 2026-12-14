@@ -1,16 +1,19 @@
 //! A tiny blocking HTTPS `GET` on `WinHTTP`: no extra dependency, the
 //! system's TLS stack, certificate store and proxy settings.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fmt::Write as _;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lumen_core::platform::HttpClient;
 use lumen_core::{Error, Result};
 use windows::Win32::Networking::WinHttp::{
     INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_RETRY_AFTER, WINHTTP_QUERY_STATUS_CODE,
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
+    WINHTTP_OPTION_DECOMPRESSION, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_RETRY_AFTER,
+    WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -20,13 +23,25 @@ use crate::com::win_err;
 const TIMEOUT_MS: i32 = 10_000;
 /// Answers larger than this are refused.
 const MAX_BODY: usize = 8 << 20;
+/// `WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE`.
+const DECOMPRESSION_ALL: u32 = 3;
 
 /// Blocking HTTPS client on `WinHTTP`.
+///
+/// All requests share one session, so `WinHTTP` keeps connections alive
+/// and reuses them: a new TLS connection costs 400–700 ms, a request on
+/// an open one ~150 ms. Answers are asked compressed (gzip, deflate).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WinHttpClient;
 
 /// A `WinHTTP` handle closed on drop.
 struct Handle(*mut c_void);
+
+// SAFETY: WinHTTP handles may be used from any thread; the session and
+// connection handles are shared read-only and closed only on drop.
+unsafe impl Send for Handle {}
+// SAFETY: see above.
+unsafe impl Sync for Handle {}
 
 impl Handle {
     fn new(raw: *mut c_void, context: &str) -> Result<Self> {
@@ -45,118 +60,203 @@ impl Drop for Handle {
     }
 }
 
+/// The session of the process and its connection handles by host (they
+/// hold no socket: `WinHTTP` pools the connections per session).
+struct Shared {
+    connections: Mutex<HashMap<String, Arc<Handle>>>,
+    // Declared last: dropped after the connections.
+    session: Handle,
+}
+
+static SHARED: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
+
+fn shared() -> Result<Arc<Shared>> {
+    let mut slot = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(shared) = slot.as_ref() {
+        return Ok(shared.clone());
+    }
+    // Wikimedia asks every client to name itself and how to reach it:
+    // https://meta.wikimedia.org/wiki/User-Agent_policy
+    let agent = HSTRING::from(concat!(
+        "Lumen/",
+        env!("CARGO_PKG_VERSION"),
+        " (Windows desktop launcher; videatur@tuta.io)"
+    ));
+    // SAFETY: `agent` is a NUL-terminated wide string that outlives the
+    // call; the option buffer is a `u32`, as the option requires.
+    let session = unsafe {
+        let session = Handle::new(
+            WinHttpOpen(
+                &agent,
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                0,
+            ),
+            "WinHttpOpen",
+        )?;
+        WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS)
+            .map_err(|e| win_err("WinHttpSetTimeouts", &e))?;
+        if let Err(err) = WinHttpSetOption(
+            Some(session.0),
+            WINHTTP_OPTION_DECOMPRESSION,
+            Some(&DECOMPRESSION_ALL.to_ne_bytes()),
+        ) {
+            log::warn!("WinHTTP decompression unavailable: {err}");
+        }
+        session
+    };
+    let shared = Arc::new(Shared {
+        connections: Mutex::default(),
+        session,
+    });
+    *slot = Some(shared.clone());
+    Ok(shared)
+}
+
+impl Shared {
+    /// The connection handle of `host`, created once.
+    fn connection(&self, host: &str) -> Result<Arc<Handle>> {
+        let mut connections = self
+            .connections
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(connection) = connections.get(host) {
+            return Ok(connection.clone());
+        }
+        let wide = HSTRING::from(host);
+        // SAFETY: the session handle is valid while `self` lives; `wide`
+        // outlives the call.
+        let connection = Arc::new(Handle::new(
+            unsafe { WinHttpConnect(self.session.0, &wide, INTERNET_DEFAULT_HTTPS_PORT, 0) },
+            "WinHttpConnect",
+        )?);
+        connections.insert(host.to_owned(), connection.clone());
+        Ok(connection)
+    }
+}
+
+/// A request whose response was received with a 2xx status. It keeps its
+/// connection handle and the session alive.
+struct Response {
+    request: Handle,
+    _connection: Arc<Handle>,
+    _shared: Arc<Shared>,
+}
+
+/// Sends `method` to `url` and receives the response headers.
+fn send(method: PCWSTR, url: &str, extra: &[(&str, &str)]) -> Result<Response> {
+    if extra
+        .iter()
+        .any(|(name, value)| [name, value].iter().any(|t| t.contains(['\r', '\n'])))
+    {
+        return Err(Error::Platform("invalid HTTP header".into()));
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| Error::Platform(format!("only https URLs are supported: {url}")))?;
+    let (host, path) = rest.find('/').map_or((rest, "/"), |i| rest.split_at(i));
+    let path = HSTRING::from(path);
+    let shared = shared()?;
+    let connection = shared.connection(host)?;
+
+    // SAFETY: every string is a NUL-terminated wide string that outlives
+    // the calls; the connection handle is valid while `connection` lives,
+    // and the request handle until `request` is dropped.
+    unsafe {
+        let request = Handle::new(
+            WinHttpOpenRequest(
+                connection.0,
+                method,
+                &path,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                std::ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            ),
+            "WinHttpOpenRequest",
+        )?;
+        let mut headers = String::from("Accept: application/json\r\n");
+        for (name, value) in extra {
+            let _ = write!(headers, "{name}: {value}\r\n");
+        }
+        let headers: Vec<u16> = headers.encode_utf16().collect();
+        WinHttpSendRequest(request.0, Some(&headers), None, 0, 0, 0)
+            .map_err(|e| win_err("WinHttpSendRequest", &e))?;
+        WinHttpReceiveResponse(request.0, std::ptr::null_mut())
+            .map_err(|e| win_err("WinHttpReceiveResponse", &e))?;
+
+        let mut status = 0u32;
+        let mut size = u32::try_from(size_of::<u32>()).unwrap_or(4);
+        WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some((&raw mut status).cast()),
+            &raw mut size,
+            std::ptr::null_mut(),
+        )
+        .map_err(|e| win_err("WinHttpQueryHeaders", &e))?;
+        if status == 429 {
+            return Err(Error::TooManyRequests {
+                url: url.to_owned(),
+                retry_after: retry_after(request.0),
+            });
+        }
+        if !(200..300).contains(&status) {
+            return Err(Error::Http {
+                status: u16::try_from(status).unwrap_or(u16::MAX),
+                url: url.to_owned(),
+            });
+        }
+        Ok(Response {
+            request,
+            _connection: connection,
+            _shared: shared,
+        })
+    }
+}
+
 impl HttpClient for WinHttpClient {
     fn get(&self, url: &str) -> Result<Vec<u8>> {
         self.get_with_headers(url, &[])
     }
 
     fn get_with_headers(&self, url: &str, extra: &[(&str, &str)]) -> Result<Vec<u8>> {
-        if extra
-            .iter()
-            .any(|(name, value)| [name, value].iter().any(|t| t.contains(['\r', '\n'])))
-        {
-            return Err(Error::Platform("invalid HTTP header".into()));
-        }
-        let rest = url
-            .strip_prefix("https://")
-            .ok_or_else(|| Error::Platform(format!("only https URLs are supported: {url}")))?;
-        let (host, path) = rest.find('/').map_or((rest, "/"), |i| rest.split_at(i));
-        // Wikimedia asks every client to name itself and how to reach it:
-        // https://meta.wikimedia.org/wiki/User-Agent_policy
-        let agent = HSTRING::from(concat!(
-            "Lumen/",
-            env!("CARGO_PKG_VERSION"),
-            " (Windows desktop launcher; videatur@tuta.io)"
-        ));
-        let host = HSTRING::from(host);
-        let path = HSTRING::from(path);
-
-        // SAFETY: every string is a NUL-terminated wide string
-        // that outlives the calls; handles are valid until their `Handle`
-        // is dropped, children before parents (reverse declaration order).
-        unsafe {
-            let session = Handle::new(
-                WinHttpOpen(
-                    &agent,
-                    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                    PCWSTR::null(),
-                    PCWSTR::null(),
-                    0,
-                ),
-                "WinHttpOpen",
-            )?;
-            WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS)
-                .map_err(|e| win_err("WinHttpSetTimeouts", &e))?;
-            let connection = Handle::new(
-                WinHttpConnect(session.0, &host, INTERNET_DEFAULT_HTTPS_PORT, 0),
-                "WinHttpConnect",
-            )?;
-            let request = Handle::new(
-                WinHttpOpenRequest(
-                    connection.0,
-                    w!("GET"),
-                    &path,
-                    PCWSTR::null(),
-                    PCWSTR::null(),
-                    std::ptr::null(),
-                    WINHTTP_FLAG_SECURE,
-                ),
-                "WinHttpOpenRequest",
-            )?;
-            let mut headers = String::from("Accept: application/json\r\n");
-            for (name, value) in extra {
-                let _ = write!(headers, "{name}: {value}\r\n");
-            }
-            let headers: Vec<u16> = headers.encode_utf16().collect();
-            WinHttpSendRequest(request.0, Some(&headers), None, 0, 0, 0)
-                .map_err(|e| win_err("WinHttpSendRequest", &e))?;
-            WinHttpReceiveResponse(request.0, std::ptr::null_mut())
-                .map_err(|e| win_err("WinHttpReceiveResponse", &e))?;
-
-            let mut status = 0u32;
-            let mut size = u32::try_from(size_of::<u32>()).unwrap_or(4);
-            WinHttpQueryHeaders(
-                request.0,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                PCWSTR::null(),
-                Some((&raw mut status).cast()),
-                &raw mut size,
-                std::ptr::null_mut(),
-            )
-            .map_err(|e| win_err("WinHttpQueryHeaders", &e))?;
-            if status == 429 {
-                return Err(Error::TooManyRequests {
-                    url: url.to_owned(),
-                    retry_after: retry_after(request.0),
-                });
-            }
-            if !(200..300).contains(&status) {
-                return Err(Error::Http {
-                    status: u16::try_from(status).unwrap_or(u16::MAX),
-                    url: url.to_owned(),
-                });
-            }
-
-            let mut body = Vec::new();
-            let mut chunk = vec![0u8; 64 * 1024];
-            loop {
-                let mut read = 0u32;
+        let response = send(w!("GET"), url, extra)?;
+        // Read to the end: only then does the connection go back to the
+        // pool for the next request.
+        let mut body = Vec::new();
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
+            let mut read = 0u32;
+            // SAFETY: the request handle is valid while `response` lives;
+            // `chunk` is writable for its length.
+            unsafe {
                 WinHttpReadData(
-                    request.0,
+                    response.request.0,
                     chunk.as_mut_ptr().cast(),
                     u32::try_from(chunk.len()).unwrap_or(u32::MAX),
                     &raw mut read,
                 )
-                .map_err(|e| win_err("WinHttpReadData", &e))?;
-                if read == 0 {
-                    break;
-                }
-                body.extend_from_slice(&chunk[..read as usize]);
-                if body.len() > MAX_BODY {
-                    return Err(Error::Platform(format!("answer too large from {url}")));
-                }
             }
-            Ok(body)
+            .map_err(|e| win_err("WinHttpReadData", &e))?;
+            if read == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..read as usize]);
+            if body.len() > MAX_BODY {
+                return Err(Error::Platform(format!("answer too large from {url}")));
+            }
+        }
+        Ok(body)
+    }
+
+    /// Opens a connection to the host of `url` with a `HEAD` request, so
+    /// that the next request reuses it.
+    fn warm_up(&self, url: &str, headers: &[(&str, &str)]) {
+        if let Err(err) = send(w!("HEAD"), url, headers) {
+            log::debug!("warm-up of {url}: {err}");
         }
     }
 }

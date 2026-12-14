@@ -14,12 +14,16 @@ const MAGIC: [u8; 4] = *b"LUMN";
 /// Version of the stream sent by the index service. Bump it whenever the
 /// encoding or the service code changes: a launcher that finds another
 /// version installs its own copy of the service again (one UAC prompt).
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 3;
 
 const VOLUME: u8 = 1;
 const UPSERT: u8 = 2;
 const REMOVE: u8 = 3;
 const READY: u8 = 4;
+const TOUCH: u8 = 5;
+const TIMES: u8 = 6;
+/// Most records a `TIMES` frame may announce (protects the allocation).
+const MAX_TIMES: usize = 1 << 28;
 
 fn put_str(out: &mut Vec<u8>, s: &str) {
     let len = u16::try_from(s.len()).unwrap_or(u16::MAX);
@@ -41,12 +45,32 @@ pub fn encode(event: &IndexEvent, out: &mut Vec<u8>) {
             parent,
             name,
             is_dir,
+            modified,
         } => {
             out.extend_from_slice(&[UPSERT, *volume]);
             out.extend_from_slice(&id.to_le_bytes());
             out.extend_from_slice(&parent.to_le_bytes());
             out.push(u8::from(*is_dir));
+            out.extend_from_slice(&modified.to_le_bytes());
             put_str(out, name);
+        }
+        IndexEvent::Times { volume, times } => {
+            out.extend_from_slice(&[TIMES, *volume]);
+            let count = u32::try_from(times.len().min(MAX_TIMES)).unwrap_or(0);
+            out.extend_from_slice(&count.to_le_bytes());
+            out.reserve(times.len() * 4);
+            for time in &times[..count as usize] {
+                out.extend_from_slice(&time.to_le_bytes());
+            }
+        }
+        IndexEvent::Touch {
+            volume,
+            id,
+            modified,
+        } => {
+            out.extend_from_slice(&[TOUCH, *volume]);
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(&modified.to_le_bytes());
         }
         IndexEvent::Remove { volume, id } => {
             out.extend_from_slice(&[REMOVE, *volume]);
@@ -82,6 +106,12 @@ fn get_u8(r: &mut impl Read) -> io::Result<u8> {
     Ok(b[0])
 }
 
+fn get_u32(r: &mut impl Read) -> io::Result<u32> {
+    let mut b = [0u8; 4];
+    r.read_exact(&mut b)?;
+    Ok(u32::from_le_bytes(b))
+}
+
 fn get_u64(r: &mut impl Read) -> io::Result<u64> {
     let mut b = [0u8; 8];
     r.read_exact(&mut b)?;
@@ -114,7 +144,28 @@ pub fn decode(r: &mut impl Read) -> io::Result<Option<IndexEvent>> {
             id: get_u64(r)?,
             parent: get_u64(r)?,
             is_dir: get_u8(r)? != 0,
+            modified: get_u32(r)?,
             name: get_str(r)?,
+        },
+        TIMES => {
+            let count = get_u32(r)? as usize;
+            if count > MAX_TIMES {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "too many times"));
+            }
+            let mut bytes = vec![0u8; count * 4];
+            r.read_exact(&mut bytes)?;
+            let times = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
+                .collect();
+            IndexEvent::Times { volume, times }
+        }
+        TOUCH => IndexEvent::Touch {
+            volume,
+            id: get_u64(r)?,
+            modified: get_u32(r)?,
         },
         REMOVE => IndexEvent::Remove {
             volume,
@@ -157,6 +208,16 @@ mod tests {
                 parent: 5,
                 name: "Città.pdf".into(),
                 is_dir: false,
+                modified: 1_765_000_000,
+            },
+            IndexEvent::Touch {
+                volume: 2,
+                id: 77,
+                modified: 1_765_000_001,
+            },
+            IndexEvent::Times {
+                volume: 2,
+                times: vec![0, 7, 1_765_000_002],
             },
             IndexEvent::Remove { volume: 2, id: 77 },
             IndexEvent::Ready { volume: 2 },

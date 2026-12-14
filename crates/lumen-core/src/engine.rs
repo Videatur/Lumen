@@ -12,9 +12,10 @@ use crate::platform::FileHit;
 use crate::providers::{
     AppIndex, AppsProvider, CalculatorProvider, ClockProvider, CommandsProvider,
     DictionaryProvider, DirectProvider, FlightProvider, NotesProvider, Provider, SnippetsProvider,
-    SystemSettingsProvider, TimersProvider, WeatherProvider, WikiProvider,
+    StockProvider, SystemSettingsProvider, TimersProvider, WeatherProvider, WikiProvider,
 };
 use crate::snippets::SnippetStore;
+use crate::stocks::{StockQuery, StockService};
 use crate::system_settings::SettingsIndex;
 use crate::usage::UsageStore;
 use crate::weather::WeatherService;
@@ -29,6 +30,7 @@ pub struct Engine {
     converter: Option<Converter>,
     weather: Option<WeatherProvider>,
     flights: bool,
+    stocks: bool,
     /// World clock, Wikipedia and dictionary result categories.
     clock: bool,
     wikipedia: bool,
@@ -56,6 +58,7 @@ impl Engine {
     /// `wiki` caches Wikipedia articles, downloaded by the caller.
     /// `dictionary` caches word definitions, downloaded by the caller.
     /// `flights` caches flight status, downloaded by the caller.
+    /// `stocks` caches stock quotes, downloaded by the caller.
     /// `snippets` are the user's saved snippets, `notes` their notes.
     /// `settings` are the pages of the Windows Settings app, loaded by the caller.
     #[allow(clippy::too_many_arguments, reason = "the shared stores, built once")]
@@ -68,6 +71,7 @@ impl Engine {
         wiki: WikiService,
         dictionary: DictionaryService,
         flights: FlightService,
+        stocks: StockService,
         snippets: SnippetStore,
         notes: NoteStore,
         settings: SettingsIndex,
@@ -112,6 +116,9 @@ impl Engine {
                 Box::new(SystemSettingsProvider::new(settings)),
             );
         }
+        if config.stocks.enabled {
+            providers.insert(1.min(providers.len()), Box::new(StockProvider::new(stocks)));
+        }
         if config.flights.enabled {
             providers.insert(
                 1.min(providers.len()),
@@ -125,6 +132,7 @@ impl Engine {
         engine.converter = converter;
         engine.weather = weather;
         engine.flights = config.flights.enabled;
+        engine.stocks = config.stocks.enabled;
         engine.clock = results.clock;
         engine.wikipedia = results.wikipedia;
         engine.dictionary = results.dictionary;
@@ -141,6 +149,7 @@ impl Engine {
             converter: None,
             weather: None,
             flights: false,
+            stocks: false,
             clock: true,
             wikipedia: true,
             dictionary: true,
@@ -247,6 +256,11 @@ impl Engine {
         self.flights.then(|| crate::flight::parse_query(raw))?
     }
 
+    /// The stock `raw` asks for (`AAPL`, `azioni apple`), if any.
+    pub fn stock_query(&self, raw: &str) -> Option<StockQuery> {
+        self.stocks.then(|| crate::stocks::parse_query(raw))?
+    }
+
     /// The word `raw` asks the dictionary about (`definisci casa`), if any.
     pub fn dictionary_word(&self, raw: &str) -> Option<String> {
         self.dictionary
@@ -297,6 +311,7 @@ fn has_frecency(kind: ItemKind) -> bool {
         ItemKind::Calculator
             | ItemKind::Weather
             | ItemKind::Flight
+            | ItemKind::Stock
             | ItemKind::Clock
             | ItemKind::Knowledge
             | ItemKind::Definition
@@ -338,6 +353,7 @@ mod tests {
             WikiService::default(),
             DictionaryService::default(),
             FlightService::default(),
+            StockService::default(),
             SnippetStore::default(),
             NoteStore::default(),
             SettingsIndex::default(),
@@ -455,6 +471,7 @@ mod tests {
             WikiService::default(),
             DictionaryService::default(),
             FlightService::default(),
+            StockService::default(),
             SnippetStore::default(),
             NoteStore::default(),
             SettingsIndex::default(),
@@ -488,6 +505,7 @@ mod tests {
                 WikiService::default(),
                 DictionaryService::default(),
                 FlightService::default(),
+                StockService::default(),
                 SnippetStore::default(),
                 NoteStore::default(),
                 settings.clone(),
@@ -527,6 +545,7 @@ mod tests {
             WikiService::default(),
             DictionaryService::default(),
             FlightService::default(),
+            StockService::default(),
             SnippetStore::default(),
             NoteStore::default(),
             SettingsIndex::default(),

@@ -5,6 +5,7 @@ mod dictionary;
 mod flight;
 mod settings;
 mod snippets;
+mod stocks;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use gpui::{
 };
 use lumen_core::content_search;
 use lumen_core::convert::{CONVERSION_ID, Conversion};
+use lumen_core::file_date::{self, DateQuery, Period};
 use lumen_core::file_filter::{self, FileFilter, Filters, Hidden};
 use lumen_core::matcher::{self, Query};
 use lumen_core::preview;
@@ -105,6 +107,11 @@ pub struct Launcher {
     /// The name the folder tag shows: the result's title when it was
     /// chosen ("Documenti" for `Documents`), else the path's last part.
     folder_name: Option<String>,
+    /// Date tag: only files modified in this period are searched.
+    date: Option<Period>,
+    /// A date written in the query ("file di ieri"), read at every
+    /// keystroke: it filters like the tag, before <kbd>Tab</kbd> makes it one.
+    typed_date: Option<DateQuery>,
     /// Results of the synchronous providers for `query`.
     fast_items: Vec<SearchItem>,
     /// Results of the file index for `query`, arriving later.
@@ -134,6 +141,11 @@ pub struct Launcher {
     /// Flight number being downloaded (IATA form).
     flight_loading: Option<String>,
     flight_task: Option<Task<()>>,
+    /// Stock asked for, and what is known about it.
+    stock: Option<(lumen_core::stocks::StockQuery, lumen_core::stocks::Lookup)>,
+    /// Stock search being downloaded ([`lumen_core::stocks::StockQuery::key`]).
+    stock_loading: Option<String>,
+    stock_task: Option<Task<()>>,
     /// Places asked for by a world clock question, in row order.
     clocks: Vec<Answer>,
     /// Searches again at every new minute while clocks are shown.
@@ -207,6 +219,8 @@ impl Launcher {
             filter: None,
             folder: None,
             folder_name: None,
+            date: None,
+            typed_date: None,
             fast_items: Vec::new(),
             file_items: Vec::new(),
             content_items: Vec::new(),
@@ -224,6 +238,9 @@ impl Launcher {
             flight: None,
             flight_loading: None,
             flight_task: None,
+            stock: None,
+            stock_loading: None,
+            stock_task: None,
             clocks: Vec::new(),
             clock_task: None,
             items: Vec::new(),
@@ -265,6 +282,7 @@ impl Launcher {
         self.query = query;
         self.generation += 1;
         self.pending_confirmation = None;
+        self.typed_date = self.read_typed_date(cx);
         self.run_fast_providers(cx);
         self.update_suffix(cx);
         self.update_weather(cx);
@@ -311,7 +329,24 @@ impl Launcher {
     }
 
     fn has_tag(&self) -> bool {
-        self.filter.is_some() || self.folder.is_some()
+        self.filter.is_some() || self.folder.is_some() || self.date.is_some()
+    }
+
+    /// The date of the query ("pdf della settimana scorsa"), unless a date
+    /// tag is already set, the query searches folders (`/`) or asks for
+    /// the weather ("meteo oggi").
+    fn read_typed_date(&self, cx: &App) -> Option<DateQuery> {
+        if self.date.is_some() || self.is_folder_search() {
+            return None;
+        }
+        let date = file_date::split(&self.query, file_date::Mode::Typing)?;
+        let engine = &cx.global::<AppState>().engine;
+        engine.weather_place(&self.query).is_none().then_some(date)
+    }
+
+    /// The period searched: the tag's, or the one written in the query.
+    fn period(&self) -> Option<Period> {
+        self.date.or(self.typed_date.as_ref().map(|d| d.period))
     }
 
     /// Whether the query starts with `/`: folders only.
@@ -319,8 +354,12 @@ impl Launcher {
         file_filter::folder_query(&self.query).is_some()
     }
 
-    /// The text matched against names: the query without its `/`.
+    /// The text matched against names: the query without its `/`, or
+    /// without the date written in it.
     fn search_text(&self) -> String {
+        if let Some(date) = &self.typed_date {
+            return date.text.trim().to_owned();
+        }
         file_filter::folder_query(&self.query)
             .unwrap_or(&self.query)
             .trim()
@@ -332,16 +371,20 @@ impl Launcher {
     /// places switched off in the settings.
     fn filters(&self, cx: &App) -> Filters {
         let hidden = Hidden::from_config(&cx.global::<AppState>().config);
+        let modified = self.period().and_then(Period::current_range);
         if self.is_folder_search() {
             Filters {
                 hidden,
+                modified,
                 ..Filters::folders_in(self.folder.clone())
             }
         } else {
+            let typed_kind = self.typed_date.as_ref().and_then(|d| d.kind.clone());
             Filters {
-                kind: self.filter.clone(),
+                kind: self.filter.clone().or(typed_kind),
                 folder: self.folder.clone(),
                 hidden,
+                modified,
             }
         }
     }
@@ -349,7 +392,7 @@ impl Launcher {
     /// Applications, commands, calculator and conversions: not while a
     /// tag is set or for a `/` search, which search files only.
     fn run_fast_providers(&mut self, cx: &mut Context<'_, Self>) {
-        if self.has_tag() || self.is_folder_search() {
+        if self.has_tag() || self.is_folder_search() || self.typed_date.is_some() {
             self.fast_items.clear();
             self.conversion = None;
             self.clocks.clear();
@@ -380,7 +423,32 @@ impl Launcher {
         if folder.is_none() {
             self.folder_name = None;
         }
-        let labels: Vec<String> = folder
+        self.filter = filter;
+        self.folder = folder;
+        self.apply_tags(cx);
+    }
+
+    /// Sets or removes the date tag and searches again.
+    fn set_date(&mut self, date: Option<Period>, cx: &mut Context<'_, Self>) {
+        if self.date != date {
+            self.date = date;
+            self.apply_tags(cx);
+        }
+    }
+
+    /// Removes every tag.
+    fn clear_tags(&mut self, cx: &mut Context<'_, Self>) {
+        self.date = None;
+        self.filter = None;
+        self.folder = None;
+        self.folder_name = None;
+        self.apply_tags(cx);
+    }
+
+    /// Updates the placeholder to the tags and searches again.
+    fn apply_tags(&mut self, cx: &mut Context<'_, Self>) {
+        let labels: Vec<String> = self
+            .folder
             .as_deref()
             .map(|f| {
                 self.folder_name
@@ -388,15 +456,14 @@ impl Launcher {
                     .unwrap_or_else(|| file_filter::folder_label(f))
             })
             .into_iter()
-            .chain(filter.as_ref().map(FileFilter::label))
+            .chain(self.filter.as_ref().map(FileFilter::label))
+            .chain(self.date.map(|d| d.label().to_owned()))
             .collect();
         let placeholder: SharedString = if labels.is_empty() {
             i18n::t().placeholder.into()
         } else {
             i18n::fill(i18n::t().filters.placeholder, labels.join(" · ")).into()
         };
-        self.filter = filter;
-        self.folder = folder;
         self.input
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         let query = self.query.clone();
@@ -404,12 +471,14 @@ impl Launcher {
     }
 
     /// <kbd>Backspace</kbd> on an empty query: the last tag goes first
-    /// (the file type, then the folder).
+    /// (the date, the file type, then the folder).
     fn remove_last_tag(&mut self, cx: &mut Context<'_, Self>) {
-        if self.filter.is_some() {
+        if self.date.is_some() {
+            self.set_date(None, cx);
+        } else if self.filter.is_some() {
             self.set_filter(None, cx);
         } else {
-            self.set_tags(None, None, cx);
+            self.clear_tags(cx);
         }
     }
 
@@ -446,6 +515,19 @@ impl Launcher {
                 .update(cx, |input, cx| input.set_text_at_end(String::new(), cx));
             let filter = self.filter.clone();
             self.set_tags(filter, Some(folder), cx);
+            return;
+        }
+        if !self.is_folder_search()
+            && self.date.is_none()
+            && let Some(date) = file_date::split(&self.query, file_date::Mode::Tag)
+        {
+            // `pdf di ieri` + Tab: the tags PDF and Ieri, no text.
+            if self.filter.is_none() {
+                self.filter = date.kind;
+            }
+            self.set_date(Some(date.period), cx);
+            self.input
+                .update(cx, |input, cx| input.set_text_at_end(date.text, cx));
             return;
         }
         if !self.is_folder_search()
@@ -506,6 +588,11 @@ impl Launcher {
                     )
                     .into(),
                 )
+            })
+            .or_else(|| {
+                // "file di ieri  Tab: solo Ieri"
+                let date = self.typed_date.as_ref()?;
+                Some(i18n::fill(i18n::t().filters.hint, date.period.label()).into())
             })
             .or_else(|| {
                 let (_, filter) = file_filter::split_last_word(&self.query)?;
@@ -573,6 +660,11 @@ impl Launcher {
             let http = state.http.clone();
             let wanted = topic.clone();
             self.wiki_loading = Some(topic.clone());
+            // Open the connection during the pause in typing.
+            let (warm_service, warm_http) = (service.clone(), http.clone());
+            cx.background_executor()
+                .spawn(async move { warm_service.warm_up(warm_http.as_ref()) })
+                .detach();
             self.wiki_task = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(WIKI_DEBOUNCE).await;
                 let still_wanted = this
@@ -646,14 +738,18 @@ impl Launcher {
         self.content_task = None;
         let state = cx.global::<AppState>();
         let config = &state.config.file_search;
-        let query = self.query.trim().to_owned();
+        let query = if self.typed_date.is_some() {
+            self.search_text()
+        } else {
+            self.query.trim().to_owned()
+        };
         let answered = self.fast_items.iter().any(|i| {
             matches!(
                 i.kind,
                 ItemKind::Calculator | ItemKind::Clock | ItemKind::Weather
             )
         });
-        let answered = answered || self.is_explicit_flight();
+        let answered = answered || self.is_explicit_flight() || self.is_explicit_stock();
         let too_short = query.chars().count() < content_search::MIN_QUERY_CHARS;
         let folders_only = self.is_folder_search();
         if !config.enabled || !config.contents || answered || too_short || folders_only {
@@ -783,6 +879,7 @@ impl Launcher {
     /// moving the selection shows them without waiting.
     fn update_preview(&mut self, cx: &mut Context<'_, Self>) {
         self.update_flight(cx);
+        self.update_stock(cx);
         let Some(item) = self.items.get(self.selected) else {
             return;
         };
@@ -914,7 +1011,7 @@ impl Launcher {
         } else if !self.query.is_empty() {
             self.input.update(cx, TextInput::clear);
         } else if self.has_tag() {
-            self.set_tags(None, None, cx);
+            self.clear_tags(cx);
         } else {
             window.remove_window();
         }
@@ -1024,6 +1121,13 @@ impl Launcher {
             .is_some_and(|i| i.kind == ItemKind::Flight)
         {
             list = list.max(theme::FLIGHT_MIN_HEIGHT);
+        }
+        if self
+            .items
+            .get(self.selected)
+            .is_some_and(|i| i.kind == ItemKind::Stock)
+        {
+            list = list.max(theme::STOCK_MIN_HEIGHT);
         }
         theme::INPUT_HEIGHT + 1. + list + theme::FOOTER_HEIGHT
     }
@@ -1212,6 +1316,11 @@ impl Launcher {
             && let Some((code, lookup)) = &self.flight
         {
             return Some(Self::render_flight(code, lookup));
+        }
+        if selected.kind == ItemKind::Stock
+            && let Some((query, lookup)) = &self.stock
+        {
+            return Some(Self::render_stock(query, lookup));
         }
         if selected.kind == ItemKind::Knowledge
             && let Some((topic, lookup)) = &self.wiki
@@ -2145,6 +2254,7 @@ fn row_detail(item: &SearchItem) -> Option<&str> {
         ItemKind::Calculator
             | ItemKind::Weather
             | ItemKind::Flight
+            | ItemKind::Stock
             | ItemKind::Clock
             | ItemKind::Knowledge
     );
@@ -2156,6 +2266,7 @@ fn glyph_for(item: &SearchItem) -> SharedString {
         ItemKind::Calculator => "=".into(),
         ItemKind::Weather => "🌤️".into(),
         ItemKind::Flight => "✈️".into(),
+        ItemKind::Stock => "📈".into(),
         ItemKind::Clock => "🕐".into(),
         ItemKind::Timer => match &item.action {
             Action::Timers(
@@ -2253,7 +2364,7 @@ impl Launcher {
         (keys.into(), actions.into())
     }
 
-    /// The tags before the query (folder, then file type); clicking one
+    /// The tags before the query (folder, file type, date); clicking one
     /// removes it.
     fn render_tags(&self, cx: &mut Context<'_, Self>) -> Vec<gpui::AnyElement> {
         let folder = self.folder.as_deref().map(|folder| {
@@ -2277,7 +2388,12 @@ impl Launcher {
                 .on_click(cx.listener(|this, _, _, cx| this.set_filter(None, cx)))
                 .into_any_element()
         });
-        folder.into_iter().chain(filter).collect()
+        let date = self.date.map(|date| {
+            tag("date-tag", format!("📅 {}", date.label()))
+                .on_click(cx.listener(|this, _, _, cx| this.set_date(None, cx)))
+                .into_any_element()
+        });
+        folder.into_iter().chain(filter).chain(date).collect()
     }
 }
 

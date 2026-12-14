@@ -10,9 +10,12 @@ mod text;
 
 pub use text::{KeywordsText, of, text};
 
+use crate::file_date::{self, Period};
 use crate::file_filter::{FOLDER_PREFIX, FileKind};
 use crate::i18n::{self, CommandText, Lang};
-use crate::{SnippetCommand, SystemCommand, dictionary, flight, notes, timers, wiki, world_clock};
+use crate::{
+    SnippetCommand, SystemCommand, dictionary, flight, notes, stocks, timers, wiki, world_clock,
+};
 
 /// Stands for the text the user types around a keyword.
 pub const BLANK: &str = "…";
@@ -43,6 +46,7 @@ pub fn catalog(lang: Lang) -> Vec<Section> {
     let mut sections = launcher_sections(ui, kw, lang, labels);
     sections.extend(lookup_sections(kw, lang, labels));
     sections.extend(other_sections(ui, kw, labels));
+    sections.push(date_section(lang, labels));
 
     for section in &mut sections {
         section.entries.retain(|e| !e.words.is_empty());
@@ -101,7 +105,7 @@ fn launcher_sections(
     sections
 }
 
-/// Weather, world clock, dictionary, Wikipedia and flights.
+/// Weather, world clock, dictionary, Wikipedia, flights and stocks.
 fn lookup_sections(
     kw: &'static i18n::Messages,
     lang: Lang,
@@ -166,6 +170,18 @@ fn lookup_sections(
         ),
     });
 
+    let stock = stocks::of(lang);
+    sections.push(Section {
+        icon: "📈",
+        title: stocks::text().section,
+        entries: around(
+            labels,
+            stock.prefixes.iter().copied(),
+            stock.prefixes.iter().copied(),
+            std::iter::empty(),
+        ),
+    });
+
     sections
 }
 
@@ -214,6 +230,32 @@ fn other_sections(
         entries: files,
     });
     sections
+}
+
+/// Dates of the file search ("file di ieri").
+fn date_section(lang: Lang, labels: &'static KeywordsText) -> Section {
+    let (ui, words) = (file_date::text(), file_date::of(lang));
+    let mut entries: Vec<Entry> = Period::ALL
+        .into_iter()
+        .map(|period| Entry {
+            label: period.label(),
+            words: period
+                .phrases(words)
+                .iter()
+                .map(|p| p.to_lowercase())
+                .collect(),
+        })
+        .collect();
+    entries.push(between(labels.linking, words.connectors.iter().copied()));
+    entries.push(Entry {
+        label: ui.files,
+        words: words.markers.iter().map(|w| w.to_lowercase()).collect(),
+    });
+    Section {
+        icon: "📅",
+        title: ui.section,
+        entries,
+    }
 }
 
 /// A command: its name in the chosen language and its extra keywords.

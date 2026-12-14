@@ -129,6 +129,8 @@ pub enum Setting {
     ShowCalculator,
     /// `flights.enabled`.
     FlightsEnabled,
+    /// `stocks.enabled`.
+    StocksEnabled,
     ShowClock,
     ShowWikipedia,
     ShowDictionary,
@@ -174,7 +176,7 @@ pub const LIST_SEPARATOR: &str = "; ";
 
 impl Setting {
     /// In the order of the view, grouped.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: [Self; 47] = [
         Self::Language,
         Self::Hotkey,
         Self::HideOnBlur,
@@ -186,6 +188,7 @@ impl Setting {
         Self::ConverterEnabled,
         Self::WeatherEnabled,
         Self::FlightsEnabled,
+        Self::StocksEnabled,
         Self::ShowClock,
         Self::ShowWikipedia,
         Self::ShowDictionary,
@@ -236,6 +239,7 @@ impl Setting {
             Self::ShowApplications => "results.applications",
             Self::ShowCalculator => "results.calculator",
             Self::FlightsEnabled => "flights.enabled",
+            Self::StocksEnabled => "stocks.enabled",
             Self::ShowClock => "results.clock",
             Self::ShowWikipedia => "results.wikipedia",
             Self::ShowDictionary => "results.dictionary",
@@ -289,6 +293,7 @@ impl Setting {
             | Self::ConverterEnabled
             | Self::WeatherEnabled
             | Self::FlightsEnabled
+            | Self::StocksEnabled
             | Self::ShowClock
             | Self::ShowWikipedia
             | Self::ShowDictionary
@@ -335,6 +340,7 @@ impl Setting {
             | Self::ConverterEnabled
             | Self::WeatherEnabled
             | Self::FlightsEnabled
+            | Self::StocksEnabled
             | Self::ShowClock
             | Self::ShowWikipedia
             | Self::ShowDictionary
@@ -429,6 +435,7 @@ impl Setting {
             Self::ShowApplications => i18n::t().section_applications,
             Self::ShowCalculator => i18n::t().section_calculator,
             Self::FlightsEnabled => crate::flight::text().section,
+            Self::StocksEnabled => crate::stocks::text().section,
             Self::ShowClock => crate::world_clock::text().section,
             Self::ShowWikipedia => crate::wiki::text().section,
             Self::ShowDictionary => crate::dictionary::text().section,
@@ -480,6 +487,7 @@ impl Setting {
             Self::CurrencyRates => config.converter.currency_rates,
             Self::WeatherEnabled => config.weather.enabled,
             Self::FlightsEnabled => config.flights.enabled,
+            Self::StocksEnabled => config.stocks.enabled,
             Self::ShowApplications => config.results.applications,
             Self::ShowCalculator => config.results.calculator,
             Self::ShowClock => config.results.clock,
@@ -516,6 +524,7 @@ impl Setting {
             Self::CurrencyRates => &mut config.converter.currency_rates,
             Self::WeatherEnabled => &mut config.weather.enabled,
             Self::FlightsEnabled => &mut config.flights.enabled,
+            Self::StocksEnabled => &mut config.stocks.enabled,
             Self::ShowApplications => &mut config.results.applications,
             Self::ShowCalculator => &mut config.results.calculator,
             Self::ShowClock => &mut config.results.clock,
@@ -817,7 +826,7 @@ mod tests {
             .into_iter()
             .filter(|s| s.is_category() || s.is_exclusion())
             .collect();
-        assert_eq!(switches.len(), 24);
+        assert_eq!(switches.len(), 25);
         for setting in &switches {
             let mut config = Config::default();
             let before = setting.is_on(&config).unwrap();

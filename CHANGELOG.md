@@ -5,6 +5,24 @@ All notable changes to Lumen are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0]
+
+### Added
+
+- **Stocks**, as in Spotlight: a symbol in capitals (`AAPL`, `BRK.B`, `ENI.MI`) or a company
+  after a keyword in any supported language (`azioni apple`, `aapl stock`, `Aktie SAP`) shows
+  the price and change, and a panel with the day's chart against the previous close, the
+  volume, the day's and 52-week range, the average volume and, with a free Finnhub key
+  (`[stocks] finnhub_key`), the P/E. Well-known symbols typed in lower case (`aapl`) are
+  listed below the other results and looked up only when selected. Data from Yahoo Finance
+  (personal use).
+- **Files by date**, as in Spotlight: `file di ieri`, `pdf della settimana scorsa`,
+  `fattura modificata il mese scorso`, `files from last week` list only files modified in
+  that period (today, yesterday, this/last week, month or year), in the interface language
+  and in English. Tab turns the date into a tag. The index now keeps each file's
+  modification time, read from the master file table and kept current by the USN journal
+  (about 4 bytes per file); the index service is updated automatically (one UAC prompt).
+
 ## [0.2.0]
 
 ### Added
@@ -83,3 +101,5 @@ First public release.
 
 [Unreleased]: https://github.com/Videatur/Lumen/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/Videatur/Lumen/releases/tag/v0.1.0
+[0.2.0]: https://github.com/Videatur/Lumen/releases/tag/v0.1.0
+[0.3.0]: https://github.com/Videatur/Lumen/releases/tag/v0.1.0

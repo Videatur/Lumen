@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 
+use lumen_core::file_date::unix_of_filetime;
 use lumen_core::file_index::{IndexEvent, VolumeId};
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FIND_FIRST_EX_LARGE_FETCH, FindClose,
@@ -92,12 +93,15 @@ impl Walk<'_> {
                         scope.spawn(move |s| self.dir(&child, child_id, s));
                     }
                 }
+                let written = (u64::from(data.ftLastWriteTime.dwHighDateTime) << 32)
+                    | u64::from(data.ftLastWriteTime.dwLowDateTime);
                 batch.push(IndexEvent::Upsert {
                     volume: self.volume,
                     id: child_id,
                     parent: id,
                     name,
                     is_dir,
+                    modified: unix_of_filetime(written),
                 });
             }
             // SAFETY: `find` is the live search handle and `data` a valid out-pointer.

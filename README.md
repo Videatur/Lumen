@@ -30,7 +30,7 @@ Written entirely in Rust and rendered on the GPU with [GPUI](https://gpui.rs).
 Press <kbd>Alt</kbd>+<kbd>Space</kbd> and start typing. Lumen finds your apps, every file on
 your NTFS drives *as you type*, Windows settings, notes and snippets, and answers questions
 inline: maths, unit and currency conversions, the weather, the time anywhere in the world,
-flight status, Wikipedia summaries and dictionary definitions.
+flight status, stock quotes, Wikipedia summaries and dictionary definitions.
 
 It is a native Win32 + DirectX 11 application with no Electron, no web view and no runtime to
 install: one self-contained `lumen.exe` that installs itself.
@@ -84,6 +84,7 @@ install: one self-contained `lumen.exe` that installs itself.
 | 🌤️ | **Weather**: current conditions, next hours and days | `weather`, `weather in Denver` |
 | 🕐 | **World clock** and time-zone conversion, fully offline | `time in Tokyo`, `8am PST`, `15:00 in Tokyo` |
 | ✈️ | **Flight status** with an offline map of the route and live position | `BA251`, `flight LH400` |
+| 📈 | **Stocks**: price, change, the day's chart, ranges, volume and P/E | `AAPL`, `ENI.MI`, `stock apple` |
 | 📚 | **Wikipedia** summary with picture and key facts from Wikidata | `wiki Bugatti Veyron`, `what is a quasar` |
 | 📖 | **Dictionary** definitions from Wiktionary, in your language | `define house` |
 
@@ -280,8 +281,13 @@ Lumen relies on these free services and datasets; thanks to everyone who maintai
 | Exchange rates | [Frankfurter](https://frankfurter.dev) (European Central Bank) | free |
 | Wikipedia | [Wikipedia](https://www.wikipedia.org) and [Wikidata](https://www.wikidata.org) | CC BY-SA 4.0 / CC0 |
 | Dictionary | [Wiktionary](https://www.wiktionary.org) | CC BY-SA 4.0 |
-| Flight routes and positions | [adsbdb](https://www.adsbdb.com), [adsb.fi](https://adsb.fi) | personal, non-commercial use |
+| Flight positions (fallback) | [adsb.fi](https://adsb.fi) | personal, non-commercial use |
+| Airports | [OurAirports](https://ourairports.com/data/) | public domain |
 | Flight status (optional key) | [AeroDataBox](https://aerodatabox.com) | your own API key |
+| Flight status (`flightstats = true`, default) | public [FlightStats](https://www.flightstats.com) pages | personal use only; their terms forbid automated access |
+| Stock quotes and charts | [Yahoo Finance](https://finance.yahoo.com) chart and search endpoints | personal use only; not a documented API |
+| P/E (optional key) | [Finnhub](https://finnhub.io) | your own free key, non-commercial use |
+| US stock symbols | [Nasdaq Trader symbol directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs) | free |
 | Airline codes | [OpenFlights](https://openflights.org/data) | ODbL |
 | World map | [Natural Earth](https://www.naturalearthdata.com) | public domain |
 | Time zones | IANA tz database via [jiff](https://github.com/BurntSushi/jiff) | public domain |

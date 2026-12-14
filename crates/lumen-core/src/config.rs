@@ -32,6 +32,7 @@ pub struct Config {
     pub converter: ConverterConfig,
     pub weather: WeatherConfig,
     pub flights: FlightsConfig,
+    pub stocks: StocksConfig,
     pub system_settings: SystemSettingsConfig,
     pub results: ResultsConfig,
     pub notes: NotesConfig,
@@ -175,11 +176,16 @@ impl Default for SystemSettingsConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct FlightsConfig {
     pub enabled: bool,
-    /// Optional `AeroDataBox` key: adds status, terminals, gates and
-    /// times to the free route and position. Empty: free data only.
+    /// Optional `AeroDataBox` key: asked first for status, terminals,
+    /// gates and times. Empty: not used.
     pub aerodatabox_key: String,
     /// Where the key comes from.
     pub aerodatabox_service: AeroDataBoxService,
+    /// Read status, airports, times, gates and track from the public
+    /// `FlightStats` pages (on by default; personal use only: their terms
+    /// do not allow automated access). Off: only the live position from
+    /// `adsb.fi`, or `AeroDataBox` with a key.
+    pub flightstats: bool,
 }
 
 impl Default for FlightsConfig {
@@ -188,6 +194,26 @@ impl Default for FlightsConfig {
             enabled: true,
             aerodatabox_key: String::new(),
             aerodatabox_service: AeroDataBoxService::ApiMarket,
+            flightstats: true,
+        }
+    }
+}
+
+/// Stock quotes (`AAPL`, `azioni apple`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StocksConfig {
+    pub enabled: bool,
+    /// Optional free Finnhub key, for the P/E of US stocks. Empty: the
+    /// P/E is not shown.
+    pub finnhub_key: String,
+}
+
+impl Default for StocksConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            finnhub_key: String::new(),
         }
     }
 }
@@ -305,6 +331,7 @@ impl Default for Config {
             converter: ConverterConfig::default(),
             weather: WeatherConfig::default(),
             flights: FlightsConfig::default(),
+            stocks: StocksConfig::default(),
             system_settings: SystemSettingsConfig::default(),
             results: ResultsConfig::default(),
             notes: NotesConfig::default(),

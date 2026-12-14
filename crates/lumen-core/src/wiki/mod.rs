@@ -110,6 +110,14 @@ impl WikiService {
         }
     }
 
+    /// Opens the connection to the Wikipedia of the active language while
+    /// the topic is being typed (see [`crate::platform::warm_up`]).
+    /// Blocks: call it on a background thread.
+    pub fn warm_up(&self, http: &dyn HttpClient) {
+        let url = format!("https://{}.wikipedia.org/w/api.php", i18n::lang().code());
+        crate::platform::warm_up(http, &url, &[]);
+    }
+
     /// Downloads the article about `topic` (in the active language, then in
     /// English) with its picture, and caches the outcome. Blocks: call it
     /// on a background thread.
