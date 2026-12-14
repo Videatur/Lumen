@@ -15,7 +15,7 @@ use gpui::{
 };
 pub use launcher::Launcher;
 
-use crate::state::{self, AppState};
+use crate::state::{self, AppState, ShowOnOpen};
 
 pub fn bind_keys(cx: &mut App) {
     text_input::bind_keys(cx);
@@ -63,7 +63,7 @@ pub fn show_launcher(cx: &mut App) {
 pub fn show_settings(cx: &mut App) {
     let state = cx.global_mut::<AppState>();
     if state.opening {
-        state.settings_on_open = true;
+        state.show_on_open = Some(ShowOnOpen::Settings);
         return;
     }
     if let Some(window) = state.window
@@ -76,13 +76,48 @@ pub fn show_settings(cx: &mut App) {
     {
         return;
     }
-    cx.global_mut::<AppState>().settings_on_open = true;
+    cx.global_mut::<AppState>().show_on_open = Some(ShowOnOpen::Settings);
     open_launcher(cx);
+}
+
+/// The clipboard history's shortcut: shows the history (opening the
+/// launcher if needed), or hides the launcher if it already shows it.
+pub fn toggle_clipboard(cx: &mut App) {
+    let state = cx.global_mut::<AppState>();
+    if state.opening {
+        state.show_on_open = Some(ShowOnOpen::Clipboard);
+        return;
+    }
+    if let Some(window) = state.window
+        && window
+            .update(cx, |launcher, window, cx| {
+                if launcher.is_in_clipboard() {
+                    window.remove_window();
+                } else {
+                    window.activate_window();
+                    launcher.open_clipboard(window, cx);
+                }
+            })
+            .is_ok()
+    {
+        return;
+    }
+    cx.global_mut::<AppState>().show_on_open = Some(ShowOnOpen::Clipboard);
+    open_launcher(cx);
+}
+
+/// Something new was recorded: the history, if shown, lists it.
+pub fn clipboard_changed(cx: &mut App) {
+    if let Some(window) = cx.global::<AppState>().window {
+        let _ = window.update(cx, |launcher, _, cx| launcher.refresh_clipboard(cx));
+    }
 }
 
 pub fn open_launcher(cx: &mut App) {
     // Windows may have switched between light and dark since last time.
     refresh_theme(cx);
+    // Entries of the clipboard history are pasted where the user was.
+    cx.global_mut::<AppState>().clipboard.target = lumen_windows::foreground_window();
     let state = cx.global_mut::<AppState>();
     state.opening = true;
     state.details.clear();
@@ -117,8 +152,10 @@ pub fn open_launcher(cx: &mut App) {
                         .update(cx, |launcher, window, cx| {
                             window.activate_window();
                             window.focus(&launcher.focus_handle(cx), cx);
-                            if std::mem::take(&mut cx.global_mut::<AppState>().settings_on_open) {
-                                launcher.open_settings(window, cx);
+                            match cx.global_mut::<AppState>().show_on_open.take() {
+                                Some(ShowOnOpen::Settings) => launcher.open_settings(window, cx),
+                                Some(ShowOnOpen::Clipboard) => launcher.open_clipboard(window, cx),
+                                None => {}
                             }
                             raw_hwnd(window)
                         })
@@ -138,6 +175,7 @@ pub fn open_launcher(cx: &mut App) {
     })
     .detach();
     state::refresh_apps(cx);
+    state::refresh_games(cx);
     state::refresh_rates(cx);
 }
 

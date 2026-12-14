@@ -146,17 +146,27 @@ struct Response {
     _shared: Arc<Shared>,
 }
 
-/// Sends `method` to `url` and receives the response headers.
-fn send(method: PCWSTR, url: &str, extra: &[(&str, &str)]) -> Result<Response> {
+/// `url` without its query and fragment, for error messages: the query
+/// can hold the text being translated, an e-mail or an API key, which stay
+/// out of the log and of the panels that show errors.
+fn without_query(url: &str) -> String {
+    url.split(['?', '#']).next().unwrap_or_default().to_owned()
+}
+
+/// Sends `method` with `body` to `url` and receives the response headers.
+fn send(method: PCWSTR, url: &str, extra: &[(&str, &str)], body: &[u8]) -> Result<Response> {
     if extra
         .iter()
         .any(|(name, value)| [name, value].iter().any(|t| t.contains(['\r', '\n'])))
     {
         return Err(Error::Platform("invalid HTTP header".into()));
     }
-    let rest = url
-        .strip_prefix("https://")
-        .ok_or_else(|| Error::Platform(format!("only https URLs are supported: {url}")))?;
+    let rest = url.strip_prefix("https://").ok_or_else(|| {
+        Error::Platform(format!(
+            "only https URLs are supported: {}",
+            without_query(url)
+        ))
+    })?;
     let (host, path) = rest.find('/').map_or((rest, "/"), |i| rest.split_at(i));
     let path = HSTRING::from(path);
     let shared = shared()?;
@@ -183,7 +193,11 @@ fn send(method: PCWSTR, url: &str, extra: &[(&str, &str)]) -> Result<Response> {
             let _ = write!(headers, "{name}: {value}\r\n");
         }
         let headers: Vec<u16> = headers.encode_utf16().collect();
-        WinHttpSendRequest(request.0, Some(&headers), None, 0, 0, 0)
+        let length = u32::try_from(body.len()).map_err(|_| {
+            Error::Platform(format!("request too large for {}", without_query(url)))
+        })?;
+        let optional = (!body.is_empty()).then(|| body.as_ptr().cast::<c_void>());
+        WinHttpSendRequest(request.0, Some(&headers), optional, length, length, 0)
             .map_err(|e| win_err("WinHttpSendRequest", &e))?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut())
             .map_err(|e| win_err("WinHttpReceiveResponse", &e))?;
@@ -201,14 +215,14 @@ fn send(method: PCWSTR, url: &str, extra: &[(&str, &str)]) -> Result<Response> {
         .map_err(|e| win_err("WinHttpQueryHeaders", &e))?;
         if status == 429 {
             return Err(Error::TooManyRequests {
-                url: url.to_owned(),
+                url: without_query(url),
                 retry_after: retry_after(request.0),
             });
         }
         if !(200..300).contains(&status) {
             return Err(Error::Http {
                 status: u16::try_from(status).unwrap_or(u16::MAX),
-                url: url.to_owned(),
+                url: without_query(url),
             });
         }
         Ok(Response {
@@ -225,42 +239,53 @@ impl HttpClient for WinHttpClient {
     }
 
     fn get_with_headers(&self, url: &str, extra: &[(&str, &str)]) -> Result<Vec<u8>> {
-        let response = send(w!("GET"), url, extra)?;
-        // Read to the end: only then does the connection go back to the
-        // pool for the next request.
-        let mut body = Vec::new();
-        let mut chunk = vec![0u8; 64 * 1024];
-        loop {
-            let mut read = 0u32;
-            // SAFETY: the request handle is valid while `response` lives;
-            // `chunk` is writable for its length.
-            unsafe {
-                WinHttpReadData(
-                    response.request.0,
-                    chunk.as_mut_ptr().cast(),
-                    u32::try_from(chunk.len()).unwrap_or(u32::MAX),
-                    &raw mut read,
-                )
-            }
-            .map_err(|e| win_err("WinHttpReadData", &e))?;
-            if read == 0 {
-                break;
-            }
-            body.extend_from_slice(&chunk[..read as usize]);
-            if body.len() > MAX_BODY {
-                return Err(Error::Platform(format!("answer too large from {url}")));
-            }
-        }
-        Ok(body)
+        read_body(&send(w!("GET"), url, extra, &[])?, url)
+    }
+
+    fn post(&self, url: &str, extra: &[(&str, &str)], body: &[u8]) -> Result<Vec<u8>> {
+        read_body(&send(w!("POST"), url, extra, body)?, url)
     }
 
     /// Opens a connection to the host of `url` with a `HEAD` request, so
     /// that the next request reuses it.
     fn warm_up(&self, url: &str, headers: &[(&str, &str)]) {
-        if let Err(err) = send(w!("HEAD"), url, headers) {
-            log::debug!("warm-up of {url}: {err}");
+        if let Err(err) = send(w!("HEAD"), url, headers, &[]) {
+            log::debug!("warm-up of {}: {err}", without_query(url));
         }
     }
+}
+
+/// The body of `response`, read to the end.
+fn read_body(response: &Response, url: &str) -> Result<Vec<u8>> {
+    // Read to the end: only then does the connection go back to the
+    // pool for the next request.
+    let mut body = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        let mut read = 0u32;
+        // SAFETY: the request handle is valid while `response` lives;
+        // `chunk` is writable for its length.
+        unsafe {
+            WinHttpReadData(
+                response.request.0,
+                chunk.as_mut_ptr().cast(),
+                u32::try_from(chunk.len()).unwrap_or(u32::MAX),
+                &raw mut read,
+            )
+        }
+        .map_err(|e| win_err("WinHttpReadData", &e))?;
+        if read == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..read as usize]);
+        if body.len() > MAX_BODY {
+            return Err(Error::Platform(format!(
+                "answer too large from {}",
+                without_query(url)
+            )));
+        }
+    }
+    Ok(body)
 }
 
 /// The `Retry-After` of an answer in seconds (an HTTP date is left out).
@@ -294,6 +319,16 @@ mod tests {
     use lumen_core::wiki::{Lookup, WikiService};
 
     use super::*;
+
+    #[test]
+    fn errors_leave_out_the_query() {
+        assert_eq!(
+            without_query("https://api.mymemory.translated.net/get?q=segreto&de=a%40b.it"),
+            "https://api.mymemory.translated.net/get"
+        );
+        assert_eq!(without_query("https://a.b/c#x"), "https://a.b/c");
+        assert_eq!(without_query("https://a.b/"), "https://a.b/");
+    }
 
     /// Asks the real Wikipedia and Wikidata: `cargo test -- --ignored`.
     #[test]

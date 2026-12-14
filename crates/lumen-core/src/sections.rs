@@ -27,7 +27,10 @@ pub fn build_sections(mut items: Vec<SearchItem>) -> Vec<Section> {
     let has_answer = items.iter().any(|i| {
         matches!(
             i.kind,
-            ItemKind::Calculator | ItemKind::Knowledge | ItemKind::Definition
+            ItemKind::Calculator
+                | ItemKind::Knowledge
+                | ItemKind::Definition
+                | ItemKind::Translation
         )
     });
     if !has_answer
@@ -47,12 +50,15 @@ pub fn build_sections(mut items: Vec<SearchItem>) -> Vec<Section> {
         ItemKind::Calculator,
         ItemKind::Knowledge,
         ItemKind::Definition,
+        ItemKind::Translation,
         ItemKind::Flight,
         ItemKind::Stock,
         ItemKind::Clock,
         ItemKind::Application,
+        ItemKind::Game,
         ItemKind::Command,
         ItemKind::Setting,
+        ItemKind::Quicklink,
         ItemKind::Snippet,
         ItemKind::Folder,
         ItemKind::File,
@@ -130,7 +136,9 @@ const TOP_HIT_APP_BONUS: u32 = crate::file_index::USER_BONUS + TOP_HIT_APP_PREFE
 
 fn top_hit_score(item: &SearchItem) -> u32 {
     match item.kind {
-        ItemKind::Application | ItemKind::Command => item.score.saturating_add(TOP_HIT_APP_BONUS),
+        ItemKind::Application | ItemKind::Game | ItemKind::Command => {
+            item.score.saturating_add(TOP_HIT_APP_BONUS)
+        }
         // Like a file in the user's folders: an app named as well still wins.
         ItemKind::Setting => item.score.saturating_add(crate::file_index::USER_BONUS),
         _ => item.score,

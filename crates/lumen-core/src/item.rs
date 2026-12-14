@@ -21,13 +21,21 @@ pub enum ItemKind {
     Knowledge,
     /// A word's definitions (Wiktionary).
     Definition,
+    /// A translated text (see [`crate::translate`]).
+    Translation,
     Application,
+    /// An installed game (see [`crate::games`]).
+    Game,
     Command,
     /// A page or setting of the Windows Settings app.
     Setting,
+    /// A quicklink (see [`crate::quicklinks`]).
+    Quicklink,
     Snippet,
     /// A note (see [`crate::notes`]).
     Note,
+    /// An entry of the clipboard history (see [`crate::clipboard`]).
+    Clipboard,
     Folder,
     File,
     /// A file found by its contents.
@@ -48,11 +56,15 @@ impl ItemKind {
             Self::Timer => crate::timers::text().section,
             Self::Knowledge => crate::wiki::text().section,
             Self::Definition => crate::dictionary::text().heading,
+            Self::Translation => crate::translate::text().section,
             Self::Application => m.section_applications,
+            Self::Game => crate::games::text().section,
             Self::Command => m.section_commands,
             Self::Setting => m.system_settings.section,
+            Self::Quicklink => crate::quicklinks::text().section,
             Self::Snippet => m.snippets.section,
             Self::Note => crate::notes::text().section,
+            Self::Clipboard => crate::clipboard::text().tag,
             Self::Folder => m.section_folders,
             Self::File => m.section_files,
             Self::Content => m.section_contents,
@@ -206,6 +218,28 @@ impl NoteCommand {
     }
 }
 
+/// The entries of the clipboard history (see [`crate::clipboard`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClipboardCommand {
+    /// Shows the history in the launcher.
+    Open,
+    /// Switches the history on (the row shown while it is off).
+    Enable,
+    /// Deletes every entry.
+    Clear,
+}
+
+impl ClipboardCommand {
+    /// Stable identifier used for usage statistics.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Enable => "enable",
+            Self::Clear => "clear",
+        }
+    }
+}
+
 /// The entries of the timers window (see [`crate::timers`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TimerCommand {
@@ -223,6 +257,12 @@ pub enum Action {
     /// Launch an application through its shell parsing name
     /// (an `AppUserModelID` for packaged apps, a known-folder path for Win32 apps).
     LaunchApp { launch_id: String },
+    /// Start an installed game; `icon` is the shell parsing name of its
+    /// icon (see [`crate::games::GameEntry::icon`]).
+    LaunchGame {
+        launch: crate::games::GameLaunch,
+        icon: Option<String>,
+    },
     /// Open a file or folder with its default handler.
     OpenPath(PathBuf),
     /// Show a file or folder selected in Explorer.
@@ -244,6 +284,13 @@ pub enum Action {
     /// Open the timers window, start a timer or set an alarm (handled by
     /// the UI).
     Timers(TimerCommand),
+    /// Show, switch on or clear the clipboard history (handled by the UI).
+    Clipboard(ClipboardCommand),
+    /// Put an entry of the clipboard history back on the clipboard and
+    /// paste it into the window that was active (handled by the UI).
+    PasteClip(u64),
+    /// Put an entry of the clipboard history back on the clipboard.
+    CopyClip(u64),
 }
 
 /// A single row in the result list.
@@ -275,6 +322,12 @@ impl SearchItem {
     pub fn icon_source(&self) -> Option<String> {
         match (&self.action, self.kind) {
             (Action::LaunchApp { launch_id }, _) => Some(format!(r"shell:AppsFolder\{launch_id}")),
+            (Action::LaunchGame { icon, .. }, _) => icon
+                .clone()
+                .filter(|icon| !crate::util::is_remote_path(icon)),
+            // An entry of the clipboard history: the program that copied it.
+            (Action::PasteClip(_), ItemKind::Clipboard) => Some(self.subtitle.clone())
+                .filter(|app| !app.is_empty() && !crate::util::is_remote_path(app)),
             (Action::OpenPath(path), ItemKind::File | ItemKind::Content) => {
                 if crate::util::is_remote_path(&path.to_string_lossy()) {
                     return None;
@@ -293,17 +346,20 @@ impl SearchItem {
         let m = i18n::t();
         match &self.action {
             Action::LaunchApp { .. }
+            | Action::LaunchGame { .. }
             | Action::OpenPath(_)
             | Action::OpenSetting(_)
             | Action::System(SystemCommand::LumenSettings)
             | Action::Snippets(_)
             | Action::Notes(_)
             | Action::OpenNote(_)
-            | Action::Timers(TimerCommand::Open(_)) => m.action_open,
+            | Action::Timers(TimerCommand::Open(_))
+            | Action::Clipboard(ClipboardCommand::Open) => m.action_open,
+            Action::PasteClip(_) => crate::clipboard::text().paste,
             Action::RevealPath(_) => m.action_reveal,
             Action::OpenUrl(_) => m.action_open_in_browser,
-            Action::CopyToClipboard(_) => m.action_copy,
-            Action::System(_) | Action::Timers(_) => m.action_run,
+            Action::CopyToClipboard(_) | Action::CopyClip(_) => m.action_copy,
+            Action::System(_) | Action::Timers(_) | Action::Clipboard(_) => m.action_run,
         }
     }
 }
@@ -336,6 +392,26 @@ mod tests {
             app.icon_source().as_deref(),
             Some(r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")
         );
+    }
+
+    #[test]
+    fn games_use_their_icon() {
+        let launch = crate::games::GameLaunch::open("steam://rungameid/1");
+        let game = |icon: &str| {
+            item(
+                ItemKind::Game,
+                Action::LaunchGame {
+                    launch: launch.clone(),
+                    icon: Some(icon.to_owned()),
+                },
+            )
+        };
+        assert_eq!(
+            game(r"C:\Steam\steam\games\a.ico").icon_source().as_deref(),
+            Some(r"C:\Steam\steam\games\a.ico")
+        );
+        assert_eq!(game(r"\\server\a.ico").icon_source(), None);
+        assert_eq!(game("x").action_hint(), i18n::t().action_open);
     }
 
     #[test]

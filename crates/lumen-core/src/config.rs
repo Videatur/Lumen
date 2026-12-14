@@ -39,6 +39,10 @@ pub struct Config {
     pub results: ResultsConfig,
     pub notes: NotesConfig,
     pub timers: TimersConfig,
+    pub clipboard: ClipboardConfig,
+    /// Keywords that open or search web sites (see [`crate::quicklinks`]).
+    pub quicklinks: crate::quicklinks::QuicklinksConfig,
+    pub translate: crate::translate::TranslateConfig,
 }
 
 /// The timers window (see [`crate::timers`]).
@@ -67,6 +71,56 @@ impl Default for TimersConfig {
 }
 
 impl TimersConfig {
+    /// The shortcut, if one is set.
+    pub fn parsed_hotkey(&self) -> Option<Result<Hotkey>> {
+        let text = self.hotkey.trim();
+        (!text.is_empty()).then(|| text.parse())
+    }
+}
+
+/// The clipboard history (see [`crate::clipboard`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClipboardConfig {
+    /// Record the text and links copied. Off by default, like Spotlight:
+    /// switching it off forgets every entry.
+    pub enabled: bool,
+    /// How long entries are kept: `"30m"`, `"8h"`, `"7d"` or `"30d"`.
+    pub retention: crate::clipboard::Retention,
+    /// Global shortcut that shows the history in the launcher, e.g.
+    /// `"alt+shift+v"`; empty for none.
+    pub hotkey: String,
+    /// Programs whose copies are never recorded, by executable name
+    /// (`"KeePassXC"` or `"keepassxc.exe"`). Password managers that mark
+    /// their copies as private are left out anyway.
+    pub ignore_apps: Vec<String>,
+}
+
+impl Default for ClipboardConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            retention: crate::clipboard::Retention::default(),
+            hotkey: "alt+shift+v".to_owned(),
+            ignore_apps: [
+                "KeePass",
+                "KeePassXC",
+                "1Password",
+                "Bitwarden",
+                "Dashlane",
+                "NordPass",
+                "Enpass",
+                "LastPass",
+                "RoboForm",
+                "ProtonPass",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        }
+    }
+}
+
+impl ClipboardConfig {
     /// The shortcut, if one is set.
     pub fn parsed_hotkey(&self) -> Option<Result<Hotkey>> {
         let text = self.hotkey.trim();
@@ -111,6 +165,10 @@ impl NotesConfig {
 #[allow(clippy::struct_excessive_bools, reason = "one switch per category")]
 pub struct ResultsConfig {
     pub applications: bool,
+    /// Installed games (Steam, Epic Games, GOG, Ubisoft Connect,
+    /// Battle.net, Riot, Rockstar Games, Xbox). Their shortcuts leave the
+    /// applications.
+    pub games: bool,
     /// Arithmetic (`2+2`); conversions are `converter.enabled`.
     pub calculator: bool,
     /// World clock (`ora a Tokyo`).
@@ -141,6 +199,7 @@ impl Default for ResultsConfig {
     fn default() -> Self {
         Self {
             applications: true,
+            games: true,
             calculator: true,
             clock: true,
             wikipedia: true,
@@ -365,6 +424,9 @@ impl Default for Config {
             results: ResultsConfig::default(),
             notes: NotesConfig::default(),
             timers: TimersConfig::default(),
+            clipboard: ClipboardConfig::default(),
+            quicklinks: crate::quicklinks::QuicklinksConfig::default(),
+            translate: crate::translate::TranslateConfig::default(),
         }
     }
 }
@@ -430,6 +492,12 @@ impl Config {
     /// and `notes.json` (see [`crate::notes`]).
     pub fn notes_dir() -> Option<PathBuf> {
         dirs::config_dir().map(|d| d.join(APP_DIR).join("notes"))
+    }
+
+    /// `%LOCALAPPDATA%\Lumen\clipboard` on Windows: the clipboard
+    /// history, encrypted for the user (see [`crate::clipboard`]).
+    pub fn clipboard_dir() -> Option<PathBuf> {
+        dirs::data_local_dir().map(|d| d.join(APP_DIR).join("clipboard"))
     }
 
     /// `%LOCALAPPDATA%\Lumen\notes-window.json` on Windows: where the

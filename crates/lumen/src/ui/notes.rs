@@ -10,15 +10,16 @@
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
-    ScrollHandle, SharedString, Subscription, Task, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowKind, WindowOptions, actions, div, point, prelude::*,
-    px, size,
+    Action, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding,
+    MouseButton, ScrollHandle, SharedString, Subscription, Task, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowOptions,
+    actions, div, point, prelude::*, px, size,
 };
+use lumen_core::notes::markdown::Block;
 use lumen_core::notes::{self, Note, WindowGeometry};
 use lumen_core::{Config, i18n, matcher};
 
-use super::note_editor::{EditorChanged, NoteEditor};
+use super::note_editor::{self, EditorChanged, NoteEditor};
 use super::text_input::{TextChanged, TextInput};
 use super::theme;
 use crate::state::AppState;
@@ -45,6 +46,11 @@ const MIN_WIDTH: f32 = 320.;
 const MIN_HEIGHT: f32 = 240.;
 const HEADER_HEIGHT: f32 = 40.;
 const FOOTER_HEIGHT: f32 = 30.;
+/// The formatting toolbar, in place of the footer while a note is open.
+const TOOLBAR_HEIGHT: f32 = 40.;
+const BUTTON_SIZE: f32 = 28.;
+/// The icon font of Windows 11.
+const ICON_FONT: &str = "Segoe Fluent Icons";
 const ROW_HEIGHT: f32 = 44.;
 const BROWSER_HEADER_HEIGHT: f32 = 28.;
 /// Pause in typing before the note is written to disk.
@@ -245,6 +251,8 @@ pub struct NotesWindow {
     dirty: bool,
     geometry_task: Option<Task<()>>,
     focus: FocusHandle,
+    /// The heading levels, opened from the toolbar.
+    heading_menu: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -263,6 +271,8 @@ impl NotesWindow {
                 this.schedule_save(cx);
                 cx.notify();
             }),
+            // The toolbar shows the block the cursor is in.
+            cx.observe(&editor, |_, _, cx| cx.notify()),
             cx.observe_window_bounds(window, |this, window, cx| {
                 this.schedule_geometry_save(window, cx);
             }),
@@ -281,6 +291,7 @@ impl NotesWindow {
             dirty: false,
             geometry_task: None,
             focus: cx.focus_handle(),
+            heading_menu: false,
             _subscriptions: subscriptions,
         };
         this.show(target, window, cx);
@@ -412,6 +423,11 @@ impl NotesWindow {
 
     /// Esc closes the list first, then the window.
     fn on_close(&mut self, _: &CloseNotes, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.heading_menu {
+            self.heading_menu = false;
+            cx.notify();
+            return;
+        }
         if self.browser.is_some() {
             self.close_browser(window, cx);
         } else {
@@ -624,6 +640,154 @@ impl NotesWindow {
             }))
     }
 
+    /// Runs a formatting command in the editor, as its shortcut would.
+    fn format(&mut self, action: &dyn Action, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.heading_menu = false;
+        let focus = self.editor.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        window.dispatch_action(action.boxed_clone(), cx);
+        cx.notify();
+    }
+
+    /// One row: the formatting buttons on the left, the word count on the
+    /// right, like Raycast Notes. The space between them drags the window.
+    fn render_toolbar(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let t = notes::format_text();
+        let block = self.editor.read(cx).current_block();
+        let heading = matches!(block, Block::Heading(_));
+        let buttons = toolbar_buttons(t, block);
+        let heading_button = button(
+            "format-heading",
+            &Icon::Text("H", Look::Bold),
+            t.heading,
+            "Ctrl+Alt+1/2/3",
+            heading || self.heading_menu,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.heading_menu = !this.heading_menu;
+            cx.notify();
+        }));
+        let mut row = div()
+            .h(px(TOOLBAR_HEIGHT))
+            .flex_none()
+            .pl_2()
+            .flex()
+            .items_center()
+            .gap_0p5()
+            .border_t_1()
+            .border_color(theme::divider())
+            .child(heading_button);
+        for (index, b) in buttons.into_iter().enumerate() {
+            let action = b.action;
+            row = row.child(
+                button(("format", index), &b.icon, b.label, b.keys, b.active).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.format(action.as_ref(), window, cx);
+                    }),
+                ),
+            );
+        }
+        row.child(drag_area(div()).flex_1().h_full()).child(
+            drag_area(div())
+                .h_full()
+                .flex()
+                .items_center()
+                .pr_4()
+                .text_size(px(12.))
+                .text_color(theme::muted())
+                .child(self.word_count(cx)),
+        )
+    }
+
+    /// The heading levels, above the toolbar's heading button.
+    fn render_heading_menu(&self, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let t = notes::format_text();
+        let current = self.editor.read(cx).current_block();
+        let levels: [(String, &str, Block, Box<dyn Action>); 4] = [
+            (
+                i18n::fill(t.heading_n, 1),
+                "Ctrl+Alt+1",
+                Block::Heading(1),
+                Box::new(note_editor::Heading1),
+            ),
+            (
+                i18n::fill(t.heading_n, 2),
+                "Ctrl+Alt+2",
+                Block::Heading(2),
+                Box::new(note_editor::Heading2),
+            ),
+            (
+                i18n::fill(t.heading_n, 3),
+                "Ctrl+Alt+3",
+                Block::Heading(3),
+                Box::new(note_editor::Heading3),
+            ),
+            (
+                t.paragraph.to_owned(),
+                "Ctrl+Alt+0",
+                Block::Paragraph,
+                Box::new(note_editor::Paragraph),
+            ),
+        ];
+        let mut menu = div()
+            .absolute()
+            .left(px(8.))
+            .bottom(px(TOOLBAR_HEIGHT + 4.))
+            .w(px(220.))
+            .p_1()
+            .flex()
+            .flex_col()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme::divider())
+            .bg(popup_background())
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.heading_menu = false;
+                cx.notify();
+            }));
+        for (index, (label, keys, block, action)) in levels.into_iter().enumerate() {
+            let size = match block {
+                Block::Heading(1) => 17.,
+                Block::Heading(2) => 15.5,
+                Block::Heading(_) => 14.5,
+                _ => 13.5,
+            };
+            menu = menu.child(
+                div()
+                    .id(("heading-level", index))
+                    .h(px(32.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .rounded_md()
+                    .when(block == current, |d| d.bg(theme::selected()))
+                    .hover(|d| d.bg(theme::hover()))
+                    .child(
+                        div()
+                            .text_size(px(size))
+                            .when(block != Block::Paragraph, |d| {
+                                d.font_weight(gpui::FontWeight::SEMIBOLD)
+                            })
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(theme::muted())
+                            .child(keys),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.format(action.as_ref(), window, cx);
+                    })),
+            );
+        }
+        menu
+    }
+
     fn render_footer(&self, cx: &App) -> impl IntoElement {
         let t = notes::text();
         let (left, right): (SharedString, SharedString) = if self.browser.is_some() {
@@ -793,8 +957,206 @@ impl Render for NotesWindow {
             .bg(theme::background())
             .text_color(theme::text())
             .font_family(theme::FONT_FAMILY)
+            .relative()
             .child(self.render_header(cx))
             .child(body)
-            .child(self.render_footer(cx))
+            .map(|d| {
+                if self.browser.is_some() {
+                    d.child(self.render_footer(cx).into_any_element())
+                } else {
+                    d.child(self.render_toolbar(cx).into_any_element())
+                }
+            })
+            .when(self.heading_menu && self.browser.is_none(), |d| {
+                d.child(self.render_heading_menu(cx))
+            })
     }
+}
+
+/// A formatting button of the toolbar.
+struct ToolButton {
+    icon: Icon,
+    label: &'static str,
+    keys: &'static str,
+    /// The cursor is in the block the button makes.
+    active: bool,
+    action: Box<dyn Action>,
+}
+
+/// The toolbar's buttons after the heading one, in Raycast's order.
+fn toolbar_buttons(t: &'static notes::FormatText, block: Block) -> [ToolButton; 10] {
+    [
+        ToolButton {
+            icon: Icon::Text("B", Look::Bold),
+            label: t.bold,
+            keys: "Ctrl+B",
+            active: false,
+            action: Box::new(note_editor::Bold),
+        },
+        ToolButton {
+            icon: Icon::Text("I", Look::Italic),
+            label: t.italic,
+            keys: "Ctrl+I",
+            active: false,
+            action: Box::new(note_editor::Italic),
+        },
+        ToolButton {
+            icon: Icon::Text("S", Look::Struck),
+            label: t.strikethrough,
+            keys: "Ctrl+Shift+S",
+            active: false,
+            action: Box::new(note_editor::Strikethrough),
+        },
+        ToolButton {
+            icon: Icon::Glyph('\u{E943}'),
+            label: t.code,
+            keys: "Ctrl+E",
+            active: false,
+            action: Box::new(note_editor::InlineCode),
+        },
+        ToolButton {
+            icon: Icon::Glyph('\u{E71B}'),
+            label: t.link,
+            keys: "Ctrl+L",
+            active: false,
+            action: Box::new(note_editor::Link),
+        },
+        ToolButton {
+            icon: Icon::Text("{ }", Look::Code),
+            label: t.code_block,
+            keys: "Ctrl+Alt+C",
+            active: matches!(block, Block::Code | Block::Fence),
+            action: Box::new(note_editor::CodeBlock),
+        },
+        ToolButton {
+            icon: Icon::Text("1.", Look::Bold),
+            label: t.ordered_list,
+            keys: "Ctrl+Shift+7",
+            active: matches!(block, Block::Ordered(_)),
+            action: Box::new(note_editor::OrderedList),
+        },
+        ToolButton {
+            icon: Icon::Glyph('\u{E8FD}'),
+            label: t.bullet_list,
+            keys: "Ctrl+Shift+8",
+            active: block == Block::Bullet,
+            action: Box::new(note_editor::BulletList),
+        },
+        ToolButton {
+            icon: Icon::Glyph('\u{E9D5}'),
+            label: t.task_list,
+            keys: "Ctrl+Shift+9",
+            active: matches!(block, Block::Task { .. }),
+            action: Box::new(note_editor::TaskList),
+        },
+        ToolButton {
+            icon: Icon::Glyph('\u{E9B2}'),
+            label: t.quote,
+            keys: "Ctrl+Shift+B",
+            active: block == Block::Quote,
+            action: Box::new(note_editor::Quote),
+        },
+    ]
+}
+
+/// How a toolbar button draws its icon.
+enum Icon {
+    /// A glyph of the Windows icon font.
+    Glyph(char),
+    /// Letters, styled like what the button does.
+    Text(&'static str, Look),
+}
+
+#[derive(Clone, Copy)]
+enum Look {
+    Bold,
+    Italic,
+    Struck,
+    Code,
+}
+
+/// A square toolbar button with a tooltip: its name and its shortcut.
+fn button(
+    id: impl Into<gpui::ElementId>,
+    icon: &Icon,
+    label: &str,
+    keys: &'static str,
+    active: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let face = match icon {
+        Icon::Glyph(glyph) => div()
+            .font_family(ICON_FONT)
+            .text_size(px(14.))
+            .child(glyph.to_string()),
+        Icon::Text(text, look) => {
+            let face = div().text_size(px(14.)).child(*text);
+            match look {
+                Look::Bold => face.font_weight(gpui::FontWeight::BOLD),
+                Look::Italic => face
+                    .italic()
+                    .font_family("Georgia")
+                    .font_weight(gpui::FontWeight::BOLD),
+                Look::Struck => face.line_through(),
+                Look::Code => face
+                    .font_family(theme::CODE_FONT_FAMILY)
+                    .text_size(px(12.5)),
+            }
+        }
+    };
+    let label: SharedString = label.to_owned().into();
+    div()
+        .id(id)
+        .size(px(BUTTON_SIZE))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .text_color(if active {
+            theme::accent()
+        } else {
+            theme::muted()
+        })
+        .when(active, |d| d.bg(theme::selected()))
+        .hover(|d| d.bg(theme::hover()).text_color(theme::text()))
+        .child(face)
+        .tooltip(move |_, cx| {
+            let tip = Tooltip {
+                label: label.clone(),
+                keys,
+            };
+            cx.new(|_| tip).into()
+        })
+}
+
+/// The tooltip of a toolbar button.
+struct Tooltip {
+    label: SharedString,
+    keys: &'static str,
+}
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        div()
+            .mb_1()
+            .px_2()
+            .py_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded_md()
+            .border_1()
+            .border_color(theme::divider())
+            .bg(popup_background())
+            .font_family(theme::FONT_FAMILY)
+            .text_size(px(12.))
+            .text_color(theme::text())
+            .child(self.label.clone())
+            .child(div().text_color(theme::muted()).child(self.keys))
+    }
+}
+
+/// Behind menus and tooltips: opaque, a little lighter than the window.
+fn popup_background() -> gpui::Rgba {
+    gpui::rgb(0x2b_2b_2b)
 }

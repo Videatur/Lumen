@@ -67,6 +67,7 @@ install: one self-contained `lumen.exe` that installs itself.
 | Feature | Examples |
 |---|---|
 | **Applications**: Win32 and Store/MSIX apps from the shell's `AppsFolder` | `code`, `vsc`, `word` |
+| **Games** installed with Steam, Epic Games, GOG, Ubisoft Connect, Battle.net, Riot, Rockstar Games and the Xbox app, with their own icon; `games` alone lists them all | `last of us`, `games` |
 | **Files and folders** on every fixed NTFS drive, with Images, Videos, Music sections | `invoice 2024`, `.psd` |
 | **Type and folder filters**: type a kind and press <kbd>Tab</kbd> to turn it into a tag | `pdf` <kbd>Tab</kbd> `report`, `/documents` <kbd>Tab</kbd> |
 | **File contents** through the Windows Search index | any word inside a document |

@@ -10,6 +10,7 @@
 //! The store is shared between the search provider and the notes window;
 //! writes go to one [`NotesSaver`] thread, in the order they were made.
 
+mod format_text;
 pub mod markdown;
 mod text;
 
@@ -23,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 
+pub use format_text::{FormatText, format_text};
 pub use text::{NotesText, keyword_texts, of, text};
 
 /// Deleted notes are kept this long in "recently deleted", in seconds.

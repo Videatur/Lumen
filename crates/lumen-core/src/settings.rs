@@ -24,13 +24,19 @@ pub enum Group {
     Notes,
     /// The timers window.
     Timers,
+    /// The clipboard history.
+    Clipboard,
+    /// Keywords that open or search web sites.
+    Quicklinks,
+    /// Text translation (`traduci in inglese` + Tab).
+    Translate,
     /// No options: the reference of every keyword of the launcher.
     Keywords,
 }
 
 impl Group {
     /// In the order of the view's category list (that of [`Setting::ALL`]).
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 12] = [
         Self::General,
         Self::Results,
         Self::Exclusions,
@@ -39,6 +45,9 @@ impl Group {
         Self::Converter,
         Self::Notes,
         Self::Timers,
+        Self::Clipboard,
+        Self::Quicklinks,
+        Self::Translate,
         Self::Keywords,
     ];
 
@@ -53,6 +62,9 @@ impl Group {
             Self::Converter => "🔄",
             Self::Notes => "📝",
             Self::Timers => "⏱️",
+            Self::Clipboard => "📋",
+            Self::Quicklinks => "🔗",
+            Self::Translate => "🌐",
             Self::Keywords => "🔤",
         }
     }
@@ -74,6 +86,9 @@ impl Group {
             Self::Weather => s.group_weather,
             Self::Notes => crate::notes::text().section,
             Self::Timers => crate::timers::text().section,
+            Self::Clipboard => crate::clipboard::text().section,
+            Self::Quicklinks => crate::quicklinks::text().section,
+            Self::Translate => crate::translate::text().section,
             Self::Keywords => crate::keywords::text().section,
         }
     }
@@ -128,6 +143,7 @@ pub enum Setting {
     SystemSettingsEnabled,
     // The result categories (`results` table unless noted).
     ShowApplications,
+    ShowGames,
     ShowCalculator,
     /// `flights.enabled`.
     FlightsEnabled,
@@ -171,6 +187,16 @@ pub enum Setting {
     TimersHotkey,
     TimersAlwaysOnTop,
     TimersSound,
+    ClipboardEnabled,
+    ClipboardRetention,
+    ClipboardHotkey,
+    ClipboardIgnoreApps,
+    /// `quicklinks.enabled`.
+    QuicklinksEnabled,
+    TranslateEnabled,
+    /// Shown masked: only its last characters.
+    TranslateAzureKey,
+    TranslateAzureRegion,
 }
 
 /// Separator of [`Kind::List`] values, as shown and as typed.
@@ -178,7 +204,7 @@ pub const LIST_SEPARATOR: &str = "; ";
 
 impl Setting {
     /// In the order of the view, grouped.
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 57] = [
         Self::Language,
         Self::Appearance,
         Self::Hotkey,
@@ -187,6 +213,7 @@ impl Setting {
         Self::MaxResultsPerSection,
         // Results, in the order of the launcher's sections where it can.
         Self::ShowApplications,
+        Self::ShowGames,
         Self::ShowCalculator,
         Self::ConverterEnabled,
         Self::WeatherEnabled,
@@ -228,6 +255,14 @@ impl Setting {
         Self::TimersHotkey,
         Self::TimersAlwaysOnTop,
         Self::TimersSound,
+        Self::ClipboardEnabled,
+        Self::ClipboardRetention,
+        Self::ClipboardHotkey,
+        Self::ClipboardIgnoreApps,
+        Self::QuicklinksEnabled,
+        Self::TranslateEnabled,
+        Self::TranslateAzureKey,
+        Self::TranslateAzureRegion,
     ];
 
     /// The key in `config.toml`.
@@ -241,6 +276,7 @@ impl Setting {
             Self::LaunchAtStartup => "launch_at_startup",
             Self::SystemSettingsEnabled => "system_settings.enabled",
             Self::ShowApplications => "results.applications",
+            Self::ShowGames => "results.games",
             Self::ShowCalculator => "results.calculator",
             Self::FlightsEnabled => "flights.enabled",
             Self::StocksEnabled => "stocks.enabled",
@@ -281,6 +317,14 @@ impl Setting {
             Self::TimersHotkey => "timers.hotkey",
             Self::TimersAlwaysOnTop => "timers.always_on_top",
             Self::TimersSound => "timers.sound",
+            Self::ClipboardEnabled => "clipboard.enabled",
+            Self::ClipboardRetention => "clipboard.retention",
+            Self::ClipboardHotkey => "clipboard.hotkey",
+            Self::ClipboardIgnoreApps => "clipboard.ignore_apps",
+            Self::QuicklinksEnabled => "quicklinks.enabled",
+            Self::TranslateEnabled => "translate.enabled",
+            Self::TranslateAzureKey => "translate.azure_key",
+            Self::TranslateAzureRegion => "translate.azure_region",
         }
     }
 
@@ -294,6 +338,7 @@ impl Setting {
             | Self::HideOnBlur
             | Self::LaunchAtStartup => Group::General,
             Self::ShowApplications
+            | Self::ShowGames
             | Self::ShowCalculator
             | Self::ConverterEnabled
             | Self::WeatherEnabled
@@ -330,6 +375,14 @@ impl Setting {
             Self::WeatherCity => Group::Weather,
             Self::NotesHotkey | Self::NotesAlwaysOnTop => Group::Notes,
             Self::TimersHotkey | Self::TimersAlwaysOnTop | Self::TimersSound => Group::Timers,
+            Self::ClipboardEnabled
+            | Self::ClipboardRetention
+            | Self::ClipboardHotkey
+            | Self::ClipboardIgnoreApps => Group::Clipboard,
+            Self::QuicklinksEnabled => Group::Quicklinks,
+            Self::TranslateEnabled | Self::TranslateAzureKey | Self::TranslateAzureRegion => {
+                Group::Translate
+            }
         }
     }
 
@@ -341,6 +394,7 @@ impl Setting {
             | Self::FilesEnabled
             | Self::CurrencyRates
             | Self::ShowApplications
+            | Self::ShowGames
             | Self::ShowCalculator
             | Self::ConverterEnabled
             | Self::WeatherEnabled
@@ -366,14 +420,27 @@ impl Setting {
             | Self::FilesContents
             | Self::ExcludeSystemFolders
             | Self::ExcludeProgramFiles
-            | Self::ExcludeDevFolders => Kind::Toggle,
-            Self::Language | Self::Appearance | Self::FilesMode | Self::TimersSound => Kind::Choice,
+            | Self::ExcludeDevFolders
+            | Self::ClipboardEnabled
+            | Self::QuicklinksEnabled
+            | Self::TranslateEnabled => Kind::Toggle,
+            Self::Language
+            | Self::Appearance
+            | Self::FilesMode
+            | Self::TimersSound
+            | Self::ClipboardRetention => Kind::Choice,
             Self::Hotkey
             | Self::NotesHotkey
             | Self::TimersHotkey
+            | Self::ClipboardHotkey
             | Self::Currency
-            | Self::WeatherCity => Kind::Text,
-            Self::FilesScopes | Self::FilesExclude | Self::Currencies => Kind::List,
+            | Self::WeatherCity
+            | Self::TranslateAzureKey
+            | Self::TranslateAzureRegion => Kind::Text,
+            Self::FilesScopes
+            | Self::FilesExclude
+            | Self::Currencies
+            | Self::ClipboardIgnoreApps => Kind::List,
             Self::MaxResultsPerSection => Kind::Number {
                 min: 1,
                 max: 20,
@@ -439,6 +506,7 @@ impl Setting {
             Self::LaunchAtStartup => s.launch_at_startup,
             Self::SystemSettingsEnabled => i18n::t().system_settings.section,
             Self::ShowApplications => i18n::t().section_applications,
+            Self::ShowGames => crate::games::text().section,
             Self::ShowCalculator => i18n::t().section_calculator,
             Self::FlightsEnabled => crate::flight::text().section,
             Self::StocksEnabled => crate::stocks::text().section,
@@ -478,6 +546,14 @@ impl Setting {
             Self::NotesAlwaysOnTop | Self::TimersAlwaysOnTop => crate::notes::text().always_on_top,
             Self::TimersHotkey => crate::timers::text().hotkey,
             Self::TimersSound => crate::timers::text().sound,
+            Self::ClipboardEnabled => crate::clipboard::text().section,
+            Self::ClipboardRetention => crate::clipboard::text().retention,
+            Self::ClipboardHotkey => crate::clipboard::text().hotkey,
+            Self::ClipboardIgnoreApps => crate::clipboard::text().ignore_apps,
+            Self::QuicklinksEnabled => crate::quicklinks::text().section,
+            Self::TranslateEnabled => crate::translate::text().section,
+            Self::TranslateAzureKey => crate::translate::text().key_label,
+            Self::TranslateAzureRegion => crate::translate::text().region_label,
         }
     }
 
@@ -495,6 +571,7 @@ impl Setting {
             Self::FlightsEnabled => config.flights.enabled,
             Self::StocksEnabled => config.stocks.enabled,
             Self::ShowApplications => config.results.applications,
+            Self::ShowGames => config.results.games,
             Self::ShowCalculator => config.results.calculator,
             Self::ShowClock => config.results.clock,
             Self::ShowWikipedia => config.results.wikipedia,
@@ -515,6 +592,9 @@ impl Setting {
             Self::ExcludeSystemFolders => config.file_search.exclude_system_folders,
             Self::ExcludeProgramFiles => config.file_search.exclude_program_files,
             Self::ExcludeDevFolders => config.file_search.exclude_dev_folders,
+            Self::ClipboardEnabled => config.clipboard.enabled,
+            Self::QuicklinksEnabled => config.quicklinks.enabled,
+            Self::TranslateEnabled => config.translate.enabled,
             _ => return None,
         })
     }
@@ -532,6 +612,7 @@ impl Setting {
             Self::FlightsEnabled => &mut config.flights.enabled,
             Self::StocksEnabled => &mut config.stocks.enabled,
             Self::ShowApplications => &mut config.results.applications,
+            Self::ShowGames => &mut config.results.games,
             Self::ShowCalculator => &mut config.results.calculator,
             Self::ShowClock => &mut config.results.clock,
             Self::ShowWikipedia => &mut config.results.wikipedia,
@@ -552,6 +633,9 @@ impl Setting {
             Self::ExcludeSystemFolders => &mut config.file_search.exclude_system_folders,
             Self::ExcludeProgramFiles => &mut config.file_search.exclude_program_files,
             Self::ExcludeDevFolders => &mut config.file_search.exclude_dev_folders,
+            Self::ClipboardEnabled => &mut config.clipboard.enabled,
+            Self::QuicklinksEnabled => &mut config.quicklinks.enabled,
+            Self::TranslateEnabled => &mut config.translate.enabled,
             _ => return None,
         })
     }
@@ -609,6 +693,10 @@ impl Setting {
             .to_owned(),
             Self::FilesScopes if config.file_search.scopes.is_empty() => s.all_drives.to_owned(),
             Self::TimersSound => sound_name(&config.timers.sound).to_owned(),
+            Self::ClipboardRetention => config.clipboard.retention.label().to_owned(),
+            Self::TranslateAzureKey if !config.translate.azure_key.trim().is_empty() => {
+                masked(&config.translate.azure_key)
+            }
             _ => {
                 let text = self.edit_text(config);
                 if text.trim().is_empty() {
@@ -629,8 +717,11 @@ impl Setting {
             Self::Hotkey => config.hotkey.clone(),
             Self::NotesHotkey => config.notes.hotkey.clone(),
             Self::TimersHotkey => config.timers.hotkey.clone(),
+            Self::ClipboardHotkey => config.clipboard.hotkey.clone(),
             Self::Currency => config.converter.currency.clone(),
             Self::WeatherCity => config.weather.city.clone(),
+            Self::TranslateAzureKey => config.translate.azure_key.clone(),
+            Self::TranslateAzureRegion => config.translate.azure_region.clone(),
             Self::FilesScopes => config
                 .file_search
                 .scopes
@@ -640,6 +731,7 @@ impl Setting {
                 .join(LIST_SEPARATOR),
             Self::FilesExclude => config.file_search.exclude.join(LIST_SEPARATOR),
             Self::Currencies => config.converter.currencies.join(LIST_SEPARATOR),
+            Self::ClipboardIgnoreApps => config.clipboard.ignore_apps.join(LIST_SEPARATOR),
             _ => String::new(),
         }
     }
@@ -694,6 +786,12 @@ impl Setting {
                         sounds[cycle(current, sounds.len(), forward)]
                             .clone_into(&mut config.timers.sound);
                     }
+                    Self::ClipboardRetention => {
+                        let all = crate::clipboard::Retention::ALL;
+                        let current = all.iter().position(|r| *r == config.clipboard.retention);
+                        config.clipboard.retention =
+                            all[cycle(current.unwrap_or(0), all.len(), forward)];
+                    }
                     Self::FilesMode => {
                         config.file_search.mode = match config.file_search.mode {
                             IndexMode::Auto => IndexMode::Walk,
@@ -739,6 +837,14 @@ impl Setting {
                 }
                 config.timers.hotkey = text.to_ascii_lowercase();
             }
+            Self::ClipboardHotkey => {
+                // Empty: no shortcut.
+                if !text.is_empty() {
+                    text.parse::<Hotkey>().map_err(|_| Invalid::Hotkey)?;
+                }
+                config.clipboard.hotkey = text.to_ascii_lowercase();
+            }
+            Self::ClipboardIgnoreApps => config.clipboard.ignore_apps = list(text).collect(),
             Self::Currency => config.converter.currency = currency_code(text)?,
             Self::Currencies => {
                 let mut codes = Vec::new();
@@ -751,6 +857,11 @@ impl Setting {
                 config.converter.currencies = codes;
             }
             Self::WeatherCity => text.clone_into(&mut config.weather.city),
+            Self::TranslateAzureKey => text.clone_into(&mut config.translate.azure_key),
+            Self::TranslateAzureRegion => {
+                // `West Europe` as typed in the portal is `westeurope`.
+                config.translate.azure_region = text.replace(' ', "").to_ascii_lowercase();
+            }
             Self::FilesScopes => {
                 config.file_search.scopes = list(text).map(PathBuf::from).collect();
             }
@@ -759,6 +870,16 @@ impl Setting {
         }
         Ok(())
     }
+}
+
+/// A secret as shown: `••••••3f9a`.
+fn masked(secret: &str) -> String {
+    let secret = secret.trim();
+    let tail: String = secret
+        .chars()
+        .skip(secret.chars().count().saturating_sub(4))
+        .collect();
+    format!("••••••{tail}")
 }
 
 /// The name of a sound of [`crate::timers::SOUNDS`] as shown.
@@ -843,7 +964,7 @@ mod tests {
             .into_iter()
             .filter(|s| s.is_category() || s.is_exclusion())
             .collect();
-        assert_eq!(switches.len(), 25);
+        assert_eq!(switches.len(), 26);
         for setting in &switches {
             let mut config = Config::default();
             let before = setting.is_on(&config).unwrap();

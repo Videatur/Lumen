@@ -166,6 +166,15 @@ impl lumen_core::platform::SettingsCatalog for WindowsSettingsCatalog {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WindowsGameCatalog;
+
+impl lumen_core::platform::GameCatalog for WindowsGameCatalog {
+    fn discover(&self) -> Result<Vec<lumen_core::games::GameEntry>> {
+        Err(Error::Unsupported(WHY))
+    }
+}
+
 /// Never read: there is no Settings app.
 pub fn settings_icons_font() -> std::path::PathBuf {
     std::path::PathBuf::new()
@@ -238,4 +247,43 @@ pub const AUTOSTART_ARG: &str = "--autostart";
 
 pub fn set_launch_at_startup(_: bool, _: bool) -> Result<()> {
     Err(Error::Unsupported(WHY))
+}
+
+/// Never sees a copy off Windows.
+#[derive(Debug)]
+pub struct ClipboardMonitor;
+
+impl ClipboardMonitor {
+    pub fn spawn(_: impl Fn(lumen_core::clipboard::Captured) + Send + 'static) -> Result<Self> {
+        Err(Error::Unsupported(WHY))
+    }
+}
+
+/// Keeps the data as it is off Windows.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DpapiProtector;
+
+impl lumen_core::platform::DataProtector for DpapiProtector {
+    fn protect(&self, data: &[u8]) -> Result<Vec<u8>> {
+        Ok(data.to_vec())
+    }
+
+    fn unprotect(&self, data: &[u8]) -> Result<Vec<u8>> {
+        Ok(data.to_vec())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pasted {
+    Yes,
+    Elevated,
+    NoWindow,
+}
+
+pub fn foreground_window() -> Option<isize> {
+    None
+}
+
+pub fn paste_into(_: isize) -> Pasted {
+    Pasted::NoWindow
 }

@@ -23,6 +23,11 @@ use super::theme;
 mod commands;
 mod layout;
 
+pub use commands::{
+    Bold, BulletList, CodeBlock, Heading1, Heading2, Heading3, InlineCode, Italic, Link,
+    OrderedList, Paragraph, Quote, Strikethrough, TaskList,
+};
+
 use layout::{Glyphs, Layout, NEWLINE_WIDTH};
 
 actions!(

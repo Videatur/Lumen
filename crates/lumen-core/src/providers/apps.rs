@@ -3,6 +3,7 @@
 use std::sync::{Arc, PoisonError, RwLock};
 
 use super::Provider;
+use crate::games::GameIndex;
 use crate::matcher::{self, Query};
 use crate::platform::AppEntry;
 use crate::{Action, ItemKind, SearchItem, i18n};
@@ -44,12 +45,16 @@ impl AppIndex {
 #[derive(Debug, Clone)]
 pub struct AppsProvider {
     index: AppIndex,
+    /// With the games category on: the games, whose shortcuts are left
+    /// out (they are listed as games).
+    games: Option<GameIndex>,
 }
 
 impl AppsProvider {
-    /// A provider searching `index`.
-    pub fn new(index: AppIndex) -> Self {
-        Self { index }
+    /// A provider searching `index`, leaving out the apps that are among
+    /// `games`.
+    pub fn new(index: AppIndex, games: Option<GameIndex>) -> Self {
+        Self { index, games }
     }
 }
 
@@ -63,6 +68,9 @@ impl Provider for AppsProvider {
             let Some(score) = matcher::score(query, &app.name) else {
                 continue;
             };
+            if self.games.as_ref().is_some_and(|games| games.hides(app)) {
+                continue;
+            }
             out.push(SearchItem {
                 id: format!("app:{}", app.launch_id),
                 title: app.name.clone(),
@@ -99,11 +107,40 @@ mod tests {
         index.replace(vec![app("Notepad"), app("Paint"), app("Notepad")]);
         assert_eq!(index.len(), 2);
 
-        let provider = AppsProvider::new(index);
+        let provider = AppsProvider::new(index, None);
         let mut out = Vec::new();
         provider.search(&Query::parse("note").unwrap(), &mut out);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].title, "Notepad");
         assert_eq!(out[0].id, "app:notepad");
+    }
+
+    #[test]
+    fn games_are_left_out() {
+        use crate::games::Launcher;
+        use crate::games::tests::game;
+        let index = AppIndex::default();
+        index.replace(vec![
+            app("Dune Awakening"),
+            AppEntry {
+                name: "Warframe".into(),
+                launch_id: "steam://rungameid/230410".into(),
+                path: None,
+            },
+            app("Dune Editor"),
+        ]);
+        let games = GameIndex::default();
+        games.replace(vec![
+            game(Launcher::Steam, "1172710", "Dune: Awakening"),
+            game(Launcher::Steam, "230410", "Warframe (Steam)"),
+        ]);
+        let names = |games: Option<GameIndex>, query: &str| {
+            let mut out = Vec::new();
+            AppsProvider::new(index.clone(), games).search(&Query::parse(query).unwrap(), &mut out);
+            out.into_iter().map(|i| i.title).collect::<Vec<_>>()
+        };
+        assert_eq!(names(Some(games.clone()), "dune"), ["Dune Editor"]);
+        assert!(names(Some(games), "warframe").is_empty());
+        assert_eq!(names(None, "dune").len(), 2);
     }
 }

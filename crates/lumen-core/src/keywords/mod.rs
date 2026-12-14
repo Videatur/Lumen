@@ -14,8 +14,28 @@ use crate::file_date::{self, Period};
 use crate::file_filter::{FOLDER_PREFIX, FileKind};
 use crate::i18n::{self, CommandText, Lang};
 use crate::{
-    SnippetCommand, SystemCommand, dictionary, flight, notes, stocks, timers, wiki, world_clock,
+    SnippetCommand, SystemCommand, clipboard, dictionary, flight, games, notes, stocks, timers,
+    wiki, world_clock,
 };
+
+/// The built-in quicklinks: the keyword, then the text searched.
+fn quicklinks_section(lang: Lang) -> Section {
+    Section {
+        icon: "🔗",
+        title: crate::quicklinks::text().section,
+        entries: crate::quicklinks::Builtin::ALL
+            .into_iter()
+            .map(|link| Entry {
+                label: link.label(),
+                words: link
+                    .keywords_in(lang)
+                    .into_iter()
+                    .map(|k| format!("{k} {BLANK}"))
+                    .collect(),
+            })
+            .collect(),
+    }
+}
 
 /// Stands for the text the user types around a keyword.
 pub const BLANK: &str = "…";
@@ -46,6 +66,7 @@ pub fn catalog(lang: Lang) -> Vec<Section> {
     let mut sections = launcher_sections(ui, kw, lang, labels);
     sections.extend(lookup_sections(kw, lang, labels));
     sections.extend(other_sections(ui, kw, labels));
+    sections.push(quicklinks_section(lang));
     sections.push(date_section(lang, labels));
 
     for section in &mut sections {
@@ -55,7 +76,7 @@ pub fn catalog(lang: Lang) -> Vec<Section> {
     sections
 }
 
-/// Commands, snippets, notes and timers.
+/// Commands, snippets, games, notes, clipboard history and timers.
 fn launcher_sections(
     ui: &'static i18n::Messages,
     kw: &'static i18n::Messages,
@@ -81,6 +102,26 @@ fn launcher_sections(
         },
     ];
 
+    // English is always understood besides the chosen language.
+    let mut game_words: Vec<String> = Vec::new();
+    for word in games::of(lang)
+        .keywords
+        .iter()
+        .chain(games::of(Lang::En).keywords)
+    {
+        if !game_words.iter().any(|w| w == word) {
+            game_words.push((*word).to_owned());
+        }
+    }
+    sections.push(Section {
+        icon: "🎮",
+        title: games::text().section,
+        entries: vec![Entry {
+            label: games::text().list_all,
+            words: game_words,
+        }],
+    });
+
     let (n_ui, n) = (notes::text(), notes::of(lang));
     sections.push(Section {
         icon: "📝",
@@ -88,6 +129,16 @@ fn launcher_sections(
         entries: vec![
             command(n_ui.create.title, &n.create),
             command(n_ui.open.title, &n.open),
+        ],
+    });
+
+    let (c_ui, c) = (clipboard::text(), clipboard::of(lang));
+    sections.push(Section {
+        icon: "📋",
+        title: c_ui.section,
+        entries: vec![
+            command(c_ui.open.title, &c.open),
+            command(c_ui.clear.title, &c.clear),
         ],
     });
 
@@ -105,7 +156,8 @@ fn launcher_sections(
     sections
 }
 
-/// Weather, world clock, dictionary, Wikipedia, flights and stocks.
+/// Weather, world clock, dictionary, Wikipedia, flights, stocks and
+/// translation.
 fn lookup_sections(
     kw: &'static i18n::Messages,
     lang: Lang,
@@ -182,7 +234,37 @@ fn lookup_sections(
         ),
     });
 
+    sections.push(translate_section(lang));
+
     sections
+}
+
+/// `traduci in …`, `traduci dall'…`: each verb with the first word for
+/// "into" and for "from", or alone where endings say it (`käännä …`).
+fn translate_section(lang: Lang) -> Section {
+    let t = crate::translate::of(lang);
+    let join = |verb: &str, word: &str| {
+        if word.ends_with(['\'', '-']) {
+            format!("{verb} {word}{BLANK}")
+        } else {
+            format!("{verb} {word} {BLANK}")
+        }
+    };
+    let mut words = Vec::new();
+    for verb in t.verbs.iter().take(2) {
+        match (t.to.first(), t.from.first()) {
+            (None, None) => words.push(format!("{verb} {BLANK}")),
+            (to, from) => words.extend(to.into_iter().chain(from).map(|w| join(verb, w))),
+        }
+    }
+    Section {
+        icon: "🌐",
+        title: crate::translate::text().section,
+        entries: vec![Entry {
+            label: crate::translate::text().section,
+            words,
+        }],
+    }
 }
 
 /// Converter, calculator and file types.
@@ -331,6 +413,9 @@ mod tests {
                 .iter()
                 .any(|w| w.starts_with("wetter"))
         );
+        let games = sections.iter().find(|s| s.icon == "🎮").unwrap();
+        assert_eq!(games.title, "Giochi");
+        assert_eq!(games.entries[0].words, ["spiele", "spiel", "games", "game"]);
         let it = catalog(Lang::It);
         let dict = it.iter().find(|s| s.icon == "📖").unwrap();
         assert!(

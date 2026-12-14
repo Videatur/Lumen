@@ -30,6 +30,8 @@ use crate::state::{self, AppState, ApplyError};
 use crate::ui::text_input::TextInput;
 use crate::ui::theme;
 
+mod quicklinks;
+
 const ROW_HEIGHT: f32 = 44.0;
 const VALUE_WIDTH: f32 = 210.0;
 /// The category list, about as wide as the Windows 11 Settings' one
@@ -50,6 +52,12 @@ pub(super) enum Row {
     KeywordLanguage,
     /// A feature and its keywords, by position in the catalog.
     KeywordSection(usize),
+    /// Opens the form of a new quicklink.
+    QuicklinkAdd,
+    /// One of the user's quicklinks, by position in `quicklinks.links`.
+    UserQuicklink(usize),
+    /// A built-in quicklink, by position in `Builtin::ALL`.
+    BuiltinQuicklink(usize),
 }
 
 /// The side of the view that has the keyboard.
@@ -79,6 +87,10 @@ pub(super) struct SettingsView {
     save_task: Option<Task<()>>,
     /// The language of the keywords listed (the interface one at first).
     keyword_lang: Lang,
+    /// The form of a quicklink, shown instead of the options while open.
+    quicklink_form: Option<quicklinks::Form>,
+    /// One of the user's quicklinks waiting for a second Del.
+    quicklink_delete: Option<usize>,
 }
 
 impl SettingsView {
@@ -94,6 +106,8 @@ impl SettingsView {
             scroll: ScrollHandle::new(),
             save_task: None,
             keyword_lang: i18n::lang(),
+            quicklink_form: None,
+            quicklink_delete: None,
         }
     }
 }
@@ -119,6 +133,9 @@ fn rows(group: Group, keyword_lang: Lang, cx: &App) -> Vec<Row> {
         rows.push(Row::Restart);
     }
     rows.extend(group.settings().map(Row::Option));
+    if group == Group::Quicklinks {
+        quicklinks::rows(&mut rows, cx);
+    }
     if group == Group::General && cx.global::<AppState>().config_path.is_some() {
         rows.push(Row::OpenFile);
     }
@@ -156,6 +173,13 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
+        if self.quicklink_form_open() {
+            self.quicklink_form_move(forward, window, cx);
+            return;
+        }
+        if let Some(view) = &mut self.settings {
+            view.quicklink_delete = None;
+        }
         self.cancel_edit(window, cx);
         let Some(view) = &self.settings else {
             return;
@@ -207,6 +231,10 @@ impl Launcher {
     fn focus_pane(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<'_, Self>) {
         if pane == Pane::Categories {
             self.cancel_edit(window, cx);
+            if let Some(view) = &mut self.settings {
+                view.quicklink_form = None;
+                view.quicklink_delete = None;
+            }
         }
         let Some(view) = &mut self.settings else {
             return;
@@ -229,6 +257,10 @@ impl Launcher {
         let Some(view) = &self.settings else {
             return;
         };
+        if view.quicklink_form.is_some() {
+            self.quicklink_form_move(true, window, cx);
+            return;
+        }
         if view.editor.is_some() {
             return;
         }
@@ -250,6 +282,10 @@ impl Launcher {
         let Some(view) = &self.settings else {
             return;
         };
+        if view.quicklink_form.is_some() {
+            self.save_quicklink_form(window, cx);
+            return;
+        }
         if view.editor.is_some() {
             self.commit_edit(window, cx);
             return;
@@ -274,6 +310,9 @@ impl Launcher {
             },
             Row::KeywordLanguage => self.step_keyword_lang(true, cx),
             Row::KeywordSection(_) => {}
+            Row::QuicklinkAdd | Row::UserQuicklink(_) | Row::BuiltinQuicklink(_) => {
+                self.activate_quicklink(row, window, cx);
+            }
             Row::Restart => state::restart(cx),
             Row::OpenFile => {
                 if let Some(path) = cx.global::<AppState>().config_path.clone() {
@@ -294,7 +333,7 @@ impl Launcher {
         let Some(view) = &self.settings else {
             return;
         };
-        if view.editor.is_some() {
+        if view.editor.is_some() || view.quicklink_form.is_some() {
             return;
         }
         match (view.pane, view.selected) {
@@ -323,7 +362,9 @@ impl Launcher {
         let Some(view) = &self.settings else {
             return;
         };
-        if view.editor.is_some() {
+        if view.quicklink_form.is_some() {
+            self.close_quicklink_form(window, cx);
+        } else if view.editor.is_some() {
             self.cancel_edit(window, cx);
         } else if view.pane == Pane::Options {
             self.focus_pane(Pane::Categories, window, cx);
@@ -439,7 +480,13 @@ impl Launcher {
         if editing == Some(row) {
             return; // clicks inside the field place the cursor
         }
-        self.cancel_edit(window, cx);
+        // Clicking another row keeps what was typed, like Enter.
+        if editing.is_some() {
+            self.commit_edit(window, cx);
+            if self.settings.as_ref().is_some_and(|v| v.editor.is_some()) {
+                return; // refused: the field stays open with its error
+            }
+        }
         if let Some(view) = &mut self.settings {
             view.pane = Pane::Options;
             view.selected = row;
@@ -529,6 +576,9 @@ impl Launcher {
                 .enumerate()
                 .map(|(i, &row)| Self::render_row(view, &config, &catalog, i, row, cx)),
         );
+        if let Some(form) = &view.quicklink_form {
+            options = Self::render_quicklink_form(form, cx);
+        }
         let categories: Vec<AnyElement> = Group::ALL
             .into_iter()
             .map(|group| Self::render_group(view, group, cx))
@@ -589,7 +639,9 @@ impl Launcher {
     /// Key hints for the side that has the keyboard, and the save status.
     fn render_settings_footer(view: &SettingsView) -> impl IntoElement + use<> {
         let s = &i18n::t().settings;
-        let footer: SharedString = if view.editor.is_some() {
+        let footer: SharedString = if let Some(footer) = quicklinks::footer(view) {
+            footer.into()
+        } else if view.editor.is_some() {
             s.footer_editing.into()
         } else if view.pane == Pane::Categories {
             s.footer_categories.into()
@@ -709,6 +761,9 @@ impl Launcher {
             ),
             Row::OpenFile => (Some("📝"), s.open_file.into(), None, None),
             Row::KeywordLanguage => return Self::render_keyword_language(view, child, cx),
+            Row::QuicklinkAdd | Row::UserQuicklink(_) | Row::BuiltinQuicklink(_) => {
+                return Self::render_quicklink_row(view, config, row, child, cx);
+            }
             Row::KeywordSection(n) => {
                 return Self::render_keyword_section(view, &catalog[n], child, cx);
             }

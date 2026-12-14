@@ -92,6 +92,15 @@ impl NoteEditor {
             ..line_index(self.selected_range.end.min(len)) + 1
     }
 
+    /// What the cursor's line is (a heading, a list item...), for the
+    /// formatting toolbar.
+    pub fn current_block(&self) -> Block {
+        let (index, _) = self.line_at(self.cursor_offset());
+        markdown::lines(&self.content)
+            .get(index)
+            .map_or(Block::Paragraph, |line| line.block)
+    }
+
     /// The index and range of the line holding `offset`.
     fn line_at(&self, offset: usize) -> (usize, Range<usize>) {
         line_ranges(&self.content)

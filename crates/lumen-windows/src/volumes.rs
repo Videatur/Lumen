@@ -1,5 +1,7 @@
 //! Fixed drives and their file systems.
 
+use std::path::Path;
+
 use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
 use windows::core::HSTRING;
 
@@ -7,6 +9,30 @@ use lumen_core::file_index::VolumeId;
 
 /// `GetDriveTypeW` result for a fixed (non-removable) disk.
 const DRIVE_FIXED: u32 = 3;
+/// `GetDriveTypeW` result for a drive mapped to a network share.
+const DRIVE_REMOTE: u32 = 4;
+
+/// Whether `path` is an absolute path on a local drive (`D:\…`): not a UNC
+/// or device path, and not on a drive mapped to a network share. Paths read
+/// from other programs' records are checked with this before Lumen touches
+/// them: merely reading `\\server\share` (or a mapped share) sends the
+/// user's NTLM credentials to that server.
+pub(crate) fn is_local_path(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let bytes = text.as_bytes();
+    if lumen_core::util::is_remote_path(&text)
+        || bytes.len() < 3
+        || !bytes[0].is_ascii_alphabetic()
+        || bytes[1] != b':'
+        || !matches!(bytes[2], b'\\' | b'/')
+    {
+        return false;
+    }
+    let root = HSTRING::from(format!("{}:\\", char::from(bytes[0])));
+    // SAFETY: `root` is a valid NUL-terminated path for the call.
+    let kind = unsafe { GetDriveTypeW(&root) };
+    kind != DRIVE_REMOTE
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct DriveInfo {
@@ -51,4 +77,26 @@ pub(crate) fn fixed_drives() -> Vec<DriveInfo> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_paths() {
+        let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        assert!(is_local_path(Path::new(&windows)));
+        for remote in [
+            r"\\server\share\x",
+            "//server/share/x",
+            r"\\?\UNC\server\share",
+            r"\??\UNC\server\share",
+            r"Games\x",
+            "C:",
+            "",
+        ] {
+            assert!(!is_local_path(Path::new(remote)), "{remote}");
+        }
+    }
 }

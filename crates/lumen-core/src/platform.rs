@@ -4,6 +4,12 @@ use std::path::PathBuf;
 
 use crate::{Action, Result};
 
+/// Encrypts data at rest for the signed-in user (the clipboard history).
+pub trait DataProtector: Send + Sync {
+    fn protect(&self, data: &[u8]) -> Result<Vec<u8>>;
+    fn unprotect(&self, data: &[u8]) -> Result<Vec<u8>>;
+}
+
 /// An installed application as found by [`AppDiscovery`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppEntry {
@@ -114,6 +120,13 @@ pub trait SettingsCatalog: Send + Sync {
     fn load(&self) -> Result<Vec<crate::system_settings::SettingEntry>>;
 }
 
+/// Finds the games installed by the game launchers. Slow (it reads the
+/// launchers' records): callers run it on a background thread.
+pub trait GameCatalog: Send + Sync {
+    /// Every installed game. A launcher that cannot be read is skipped.
+    fn discover(&self) -> Result<Vec<crate::games::GameEntry>>;
+}
+
 /// Carries out an [`Action`]. May block: callers run it on a background
 /// thread. [`Action::CopyToClipboard`],
 /// [`crate::SystemCommand::QuitLumen`] and
@@ -136,6 +149,12 @@ pub trait HttpClient: Send + Sync {
         } else {
             Err(crate::Error::Unsupported("HTTP request headers"))
         }
+    }
+
+    /// Body of a successful (2xx) `POST` of `body`, with request headers
+    /// (`Content-Type` among them).
+    fn post(&self, _url: &str, _headers: &[(&str, &str)], _body: &[u8]) -> Result<Vec<u8>> {
+        Err(crate::Error::Unsupported("HTTP POST"))
     }
 
     /// Opens a connection to the host of `url` ahead of a request, where

@@ -106,8 +106,8 @@ impl Drop for Descriptor {
     }
 }
 
-/// True if `path` is owned by `SYSTEM` or by the administrators.
-fn owned_by_admins(path: &Path) -> Result<bool> {
+/// Runs `check` on the owner of `path`.
+fn with_owner(path: &Path, check: impl FnOnce(PSID) -> bool) -> Result<bool> {
     let mut owner = PSID::default();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     // SAFETY: valid path and out-pointers; the descriptor is freed below
@@ -131,14 +131,47 @@ fn owned_by_admins(path: &Path) -> Result<bool> {
             windows::core::Error::from(status.to_hresult())
         )));
     }
-    // SAFETY: `owner` is a valid SID inside `descriptor`, still alive.
-    let ok = unsafe {
-        IsWellKnownSid(owner, WinLocalSystemSid).as_bool()
-            || IsWellKnownSid(owner, WinBuiltinAdministratorsSid).as_bool()
-    };
+    // `owner` is a valid SID inside `descriptor`, still alive.
+    let ok = check(owner);
     // SAFETY: allocated with LocalAlloc by GetNamedSecurityInfoW.
     unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
     Ok(ok)
+}
+
+/// Whether `owner` is `SYSTEM` or the administrators.
+fn is_admin_sid(owner: PSID) -> bool {
+    // SAFETY: `owner` is a valid SID (see the callers).
+    unsafe {
+        IsWellKnownSid(owner, WinLocalSystemSid).as_bool()
+            || IsWellKnownSid(owner, WinBuiltinAdministratorsSid).as_bool()
+    }
+}
+
+/// `NT SERVICE\TrustedInstaller`, owner of the files Windows installs.
+const TRUSTED_INSTALLER_SID: &str =
+    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+
+/// True if `path` is owned by `SYSTEM` or by the administrators.
+fn owned_by_admins(path: &Path) -> Result<bool> {
+    with_owner(path, is_admin_sid)
+}
+
+/// True if `path` belongs to the user this process runs as, `SYSTEM`, the
+/// administrators or `TrustedInstaller`: not to another ordinary user,
+/// who could have planted it in a folder everyone may write to (in
+/// `%ProgramData%`, at the root of a second disk). False when the owner
+/// cannot be read.
+pub(crate) fn owned_by_trusted(path: &Path) -> bool {
+    let user = current_user_sid();
+    with_owner(path, |owner| {
+        is_admin_sid(owner)
+            || sid_string(owner)
+                .is_some_and(|sid| sid == TRUSTED_INSTALLER_SID || Some(&sid) == user.as_ref())
+    })
+    .unwrap_or_else(|err| {
+        log::info!("owner of {} not read: {err}", path.display());
+        false
+    })
 }
 
 /// Creates `path` (and its missing parents) as a folder only `SYSTEM` and
@@ -305,5 +338,21 @@ mod tests {
         assert!(valid_sid("S-1-5-18)(A;;GA;;;WD").is_none());
         assert!(valid_sid("IU").is_none());
         assert!(valid_sid("S-1-").is_none());
+    }
+
+    #[test]
+    fn owners() {
+        // Written by this process: owned by its user (or, elevated, by the
+        // administrators).
+        let file = std::env::temp_dir().join(format!("lumen-owner-{}.txt", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        assert!(owned_by_trusted(&file));
+        std::fs::remove_file(&file).unwrap();
+        // Windows' own files.
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        assert!(owned_by_trusted(
+            &Path::new(&system).join(r"System32\kernel32.dll")
+        ));
+        assert!(!owned_by_trusted(Path::new(r"C:\no\such\file.exe")));
     }
 }

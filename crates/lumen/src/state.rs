@@ -6,15 +6,17 @@ use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{App, Global, Task, WindowHandle, WindowId};
+use lumen_core::clipboard::{self, ClipboardHistory, Policy};
 use lumen_core::config::FileSearchConfig;
 use lumen_core::convert::{Rates, RatesStore};
 use lumen_core::dictionary::DictionaryService;
 use lumen_core::flight::FlightService;
+use lumen_core::games::GameIndex;
 use lumen_core::hotkey::Hotkey;
 use lumen_core::notes::{NoteStore, NotesSaver};
 use lumen_core::platform::{
-    ActionExecutor, AppDiscovery, ContentSearcher, FileInspector, FileSearcher, HttpClient,
-    IconLoader, SettingsCatalog,
+    ActionExecutor, AppDiscovery, ContentSearcher, FileInspector, FileSearcher, GameCatalog,
+    HttpClient, IconLoader, SettingsCatalog,
 };
 use lumen_core::providers::AppIndex;
 use lumen_core::snippets::SnippetStore;
@@ -23,7 +25,7 @@ use lumen_core::system_settings::SettingsIndex;
 use lumen_core::weather::WeatherService;
 use lumen_core::wiki::WikiService;
 use lumen_core::{Action, Config, Engine, SearchItem, i18n};
-use lumen_windows::HotkeyListener;
+use lumen_windows::{ClipboardMonitor, DpapiProtector, HotkeyListener};
 
 use crate::icons::Images;
 use crate::ui::Launcher;
@@ -31,6 +33,9 @@ use crate::ui::notes::{NotesWindow, Target};
 
 /// The app list is refreshed on open if older than this.
 const APP_INDEX_MAX_AGE: Duration = Duration::from_mins(10);
+/// The games are looked for again on open if older than this, so a game
+/// just installed shows up.
+const GAMES_MAX_AGE: Duration = Duration::from_mins(1);
 /// After a failed download (offline), exchange rates are retried on open
 /// no sooner than this.
 const RATES_RETRY: Duration = Duration::from_mins(10);
@@ -68,6 +73,8 @@ pub struct AppState {
     pub wiki: WikiService,
     /// Word definitions (in memory), downloaded by the launcher.
     pub dictionary: DictionaryService,
+    /// Translations (in memory), downloaded by the launcher.
+    pub translate: lumen_core::translate::TranslateService,
     /// Flight status (in memory), downloaded by the launcher.
     pub flights: FlightService,
     /// Stock quotes (in memory), downloaded by the launcher.
@@ -79,12 +86,17 @@ pub struct AppState {
     pub timers: crate::ui::timers::Timers,
     /// Pages of the Windows Settings app, loaded in the background.
     pub system_settings: SystemSettings,
+    /// Installed games, found in the background.
+    pub games: Games,
+    /// The clipboard history and what watches the clipboard.
+    pub clipboard: Clipboard,
     pub window: Option<WindowHandle<Launcher>>,
     /// A window is being created (guards against double hotkey presses).
     pub opening: bool,
-    /// Show the settings as soon as the window being opened is ready
-    /// ("Settings" in the menu of the notification-area icon).
-    pub settings_on_open: bool,
+    /// What to show as soon as the window being opened is ready: the
+    /// settings ("Settings" in the menu of the notification-area icon) or
+    /// the clipboard history (its shortcut was pressed).
+    pub show_on_open: Option<ShowOnOpen>,
     pub indexing_apps: bool,
     pub apps_indexed_at: Option<Instant>,
     /// Keeps the global hotkey registered; replaced when it is changed.
@@ -119,6 +131,78 @@ impl Snippets {
             path,
             saved_generation: Arc::default(),
             generation: 0,
+        }
+    }
+}
+
+/// A view of the launcher to open with the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShowOnOpen {
+    Settings,
+    Clipboard,
+}
+
+/// The clipboard history, the thread that records the copies, and its
+/// shortcut.
+pub struct Clipboard {
+    pub history: ClipboardHistory,
+    /// Records every copy while the history is on (the history itself
+    /// leaves the copies out while it is off).
+    _monitor: Option<ClipboardMonitor>,
+    hotkey: Option<HotkeyListener>,
+    hotkey_tx: UnboundedSender<()>,
+    /// The window that was active when the launcher appeared: entries
+    /// are pasted into it.
+    pub target: Option<isize>,
+}
+
+impl Clipboard {
+    /// Reads the history and starts watching the clipboard; each entry
+    /// recorded is signalled on `changed`.
+    pub fn load(
+        config: &Config,
+        hotkey_tx: UnboundedSender<()>,
+        changed: UnboundedSender<()>,
+    ) -> Self {
+        let policy = Policy::from_config(&config.clipboard);
+        let now = clipboard::now_ms();
+        let history = match Config::clipboard_dir() {
+            Some(dir) => ClipboardHistory::load(&dir, Arc::new(DpapiProtector), policy, now),
+            None => ClipboardHistory::in_memory(policy),
+        };
+        let recorder = history.clone();
+        let monitor = ClipboardMonitor::spawn(move |captured| {
+            if recorder.record(captured, clipboard::now_ms()) {
+                let _ = changed.unbounded_send(());
+            }
+        })
+        .inspect_err(|err| log::error!("{err}"))
+        .ok();
+        Self {
+            history,
+            _monitor: monitor,
+            hotkey: None,
+            hotkey_tx,
+            target: None,
+        }
+    }
+
+    /// Registers the shortcut of `config`, if there is one.
+    pub fn listen(&mut self, config: &Config) -> Result<(), ApplyError> {
+        self.hotkey = None;
+        let Some(parsed) = config.clipboard.parsed_hotkey() else {
+            return Ok(());
+        };
+        let hotkey = parsed.map_err(|_| ApplyError::HotkeyUnavailable)?;
+        match listen(&hotkey, self.hotkey_tx.clone()) {
+            Ok(listener) => {
+                self.hotkey = Some(listener);
+                Ok(())
+            }
+            Err(err) => {
+                log::error!("{err}");
+                Err(ApplyError::HotkeyUnavailable)
+            }
         }
     }
 }
@@ -270,6 +354,67 @@ pub fn load_system_settings(cx: &mut App) {
     .detach();
 }
 
+/// The installed games.
+#[derive(Default)]
+pub struct Games {
+    /// Empty until [`refresh_games`] is done, and while the option
+    /// `results.games` is off.
+    pub index: GameIndex,
+    /// [`refresh_games`] is running.
+    loading: bool,
+    /// When the games were last looked for.
+    found_at: Option<Instant>,
+}
+
+/// Looks for the installed games on a background thread, at most once
+/// every [`GAMES_MAX_AGE`], then refreshes the open launcher. Does nothing
+/// while the option is off; on failure the previous list stays.
+pub fn refresh_games(cx: &mut App) {
+    let state = cx.global_mut::<AppState>();
+    let games = &mut state.games;
+    let fresh = games
+        .found_at
+        .is_some_and(|at| at.elapsed() < GAMES_MAX_AGE);
+    if !state.config.results.games || games.loading || fresh {
+        return;
+    }
+    games.loading = true;
+    let catalog: Arc<dyn GameCatalog> = Arc::new(lumen_windows::WindowsGameCatalog);
+    let work = cx.background_executor().spawn(async move {
+        let started = Instant::now();
+        (catalog.discover(), started.elapsed())
+    });
+    cx.spawn(async move |cx| {
+        let (found, elapsed) = work.await;
+        cx.update(|cx| {
+            let state = cx.global_mut::<AppState>();
+            let games = &mut state.games;
+            games.loading = false;
+            if !state.config.results.games {
+                return; // switched off while looking
+            }
+            games.found_at = Some(Instant::now());
+            match found {
+                Ok(found) => {
+                    let before = games.index.len();
+                    games.index.replace(found);
+                    let count = games.index.len();
+                    if count == before {
+                        log::debug!("games: {count} in {elapsed:.0?}");
+                    } else {
+                        log::info!("games ready: {count} in {elapsed:.0?}");
+                    }
+                }
+                Err(err) => log::error!("games not available: {err}"),
+            }
+            if let Some(window) = state.window {
+                let _ = window.update(cx, |launcher, _, cx| launcher.refresh(cx));
+            }
+        });
+    })
+    .detach();
+}
+
 /// Re-indexes installed applications on a background thread if the index
 /// is missing or stale, then refreshes the open launcher.
 pub fn refresh_apps(cx: &mut App) {
@@ -375,7 +520,11 @@ pub fn execute(action: Action, cx: &App) {
     cx.background_executor()
         .spawn(async move {
             if let Err(err) = executor.execute(&action) {
-                log::error!("cannot execute {action:?}: {err}");
+                // Only the kind of action: its data may be copied text or
+                // a search typed in the launcher, which stay out of the log.
+                let debug = format!("{action:?}");
+                let kind: String = debug.chars().take_while(|c| c.is_alphanumeric()).collect();
+                log::error!("cannot execute {kind}: {err}");
             }
         })
         .detach();
@@ -431,9 +580,23 @@ pub fn apply_config(config: Config, cx: &mut App) -> Result<(), ApplyError> {
         let _ = state.timers.listen(&old);
         return Err(ApplyError::HotkeyUnavailable);
     }
+    if config.clipboard.hotkey != state.config.clipboard.hotkey
+        && state.clipboard.listen(&config).is_err()
+    {
+        let old = state.config.clone();
+        let _ = state.clipboard.listen(&old);
+        return Err(ApplyError::HotkeyUnavailable);
+    }
+    if config.clipboard != state.config.clipboard {
+        state
+            .clipboard
+            .history
+            .set_policy(Policy::from_config(&config.clipboard), clipboard::now_ms());
+    }
     let on_top_changed = config.notes.always_on_top != state.config.notes.always_on_top;
     let timers_on_top_changed = config.timers.always_on_top != state.config.timers.always_on_top;
     let sound_changed = config.timers.sound != state.config.timers.sound;
+    state.translate.set_config(config.translate.clone());
     if config.language != state.config.language {
         i18n::init(lumen_windows::system_locale(config.language_override()));
     }
@@ -450,6 +613,7 @@ pub fn apply_config(config: Config, cx: &mut App) -> Result<(), ApplyError> {
         state.snippets.store.clone(),
         state.notes.store.clone(),
         state.system_settings.index.clone(),
+        state.games.index.clone(),
     );
     if config.launch_at_startup != state.config.launch_at_startup
         && let Err(err) = lumen_windows::set_launch_at_startup(config.launch_at_startup, true)
@@ -460,6 +624,12 @@ pub fn apply_config(config: Config, cx: &mut App) -> Result<(), ApplyError> {
         // Free the entries; they are read again (from the cache) when
         // the option is switched back on.
         state.system_settings.index.replace(Vec::new());
+    }
+    if !config.results.games {
+        // Free the list; the games are looked for again when the option
+        // is switched back on.
+        state.games.index.replace(Vec::new());
+        state.games.found_at = None;
     }
     state.config = config;
     if on_top_changed {
@@ -474,6 +644,7 @@ pub fn apply_config(config: Config, cx: &mut App) -> Result<(), ApplyError> {
     crate::ui::refresh_theme(cx);
     refresh_rates(cx);
     load_system_settings(cx);
+    refresh_games(cx);
     Ok(())
 }
 

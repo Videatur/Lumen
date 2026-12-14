@@ -1,11 +1,14 @@
 //! The search window: input, sectioned results and footer, or the
 //! settings view, or the snippet views.
 
+mod clipboard;
 mod dictionary;
 mod flight;
+mod quicklinks;
 mod settings;
 mod snippets;
 mod stocks;
+mod translate;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -94,6 +97,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", Increase, Some(CONTEXT)),
         // Only reached in the snippet list: the text inputs take Del.
         KeyBinding::new("delete", DeleteItem, Some(CONTEXT)),
+        // Deletes the selected entry of the clipboard history.
+        KeyBinding::new("ctrl-shift-delete", DeleteItem, Some(CONTEXT)),
     ]);
 }
 
@@ -180,6 +185,13 @@ pub struct Launcher {
     snippets: Option<snippets::SnippetView>,
     /// The snippets being written to disk.
     snippet_save: Option<snippets::PendingSave>,
+    /// The clipboard history is shown instead of the search results.
+    clipboard: bool,
+    /// The quicklink tag (`google` + Tab): the query is searched on its site.
+    quicklink: Option<lumen_core::quicklinks::Link>,
+    /// The translation tag (`traduci in inglese` + Tab): the query is
+    /// translated.
+    translate: translate::TranslateState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -260,13 +272,22 @@ impl Launcher {
             settings_focus: cx.focus_handle(),
             snippets: None,
             snippet_save: None,
+            clipboard: false,
+            quicklink: None,
+            translate: translate::TranslateState::default(),
             _subscriptions: subscriptions,
         }
     }
 
     /// Re-runs the current query, e.g. after the app index changed.
     pub fn refresh(&mut self, cx: &mut Context<'_, Self>) {
-        if self.has_search() {
+        if self.clipboard {
+            self.show_clips(cx);
+        } else if self.quicklink.is_some() {
+            self.show_quicklink(cx);
+        } else if self.translate.command.is_some() {
+            self.show_translation(cx);
+        } else if self.has_search() {
             self.run_fast_providers(cx);
             self.update_suffix(cx);
             self.update_weather(cx);
@@ -282,6 +303,19 @@ impl Launcher {
         self.query = query;
         self.generation += 1;
         self.pending_confirmation = None;
+        if self.clipboard {
+            self.selected = 0;
+            self.show_clips(cx);
+            return;
+        }
+        if self.quicklink.is_some() {
+            self.show_quicklink(cx);
+            return;
+        }
+        if self.translate.command.is_some() {
+            self.show_translation(cx);
+            return;
+        }
         self.typed_date = self.read_typed_date(cx);
         self.run_fast_providers(cx);
         self.update_suffix(cx);
@@ -325,7 +359,7 @@ impl Launcher {
 
     /// Whether there is something to search: text, or a tag alone.
     fn has_search(&self) -> bool {
-        self.has_tag() || !self.query.trim().is_empty()
+        self.clipboard || self.has_tag() || !self.query.trim().is_empty()
     }
 
     fn has_tag(&self) -> bool {
@@ -473,7 +507,13 @@ impl Launcher {
     /// <kbd>Backspace</kbd> on an empty query: the last tag goes first
     /// (the date, the file type, then the folder).
     fn remove_last_tag(&mut self, cx: &mut Context<'_, Self>) {
-        if self.date.is_some() {
+        if self.clipboard {
+            self.close_clipboard(cx);
+        } else if self.quicklink.is_some() {
+            self.clear_quicklink(cx);
+        } else if self.translate.command.is_some() {
+            self.clear_translation(cx);
+        } else if self.date.is_some() {
             self.set_date(None, cx);
         } else if self.filter.is_some() {
             self.set_filter(None, cx);
@@ -504,6 +544,18 @@ impl Launcher {
         }
         if self.is_in_settings() {
             self.settings_switch_pane(window, cx);
+            return;
+        }
+        if self.clipboard {
+            self.select_next(&SelectNext, window, cx);
+            return;
+        }
+        // `google` + Tab: the quicklink becomes the tag.
+        if self.quicklink_tab(cx) {
+            return;
+        }
+        // `traduci in inglese` + Tab: the languages become the tag.
+        if self.translate_tab(cx) {
             return;
         }
         if let Some((item, path)) = self.selected_folder() {
@@ -548,6 +600,8 @@ impl Launcher {
     /// a last word that is a file type gets the Tab hint (`pdf  Tab: solo PDF`),
     /// and so does the folder selected by a `/` search (`Tab: cerca in Documenti`).
     fn update_suffix(&mut self, cx: &mut Context<'_, Self>) {
+        let quicklink_hint = self.quicklink_hint(cx);
+        let translate_hint = self.translate_hint(cx);
         if self.is_folder_search() {
             let hint = self.selected_folder().map(|(item, _)| {
                 SharedString::from(i18n::fill(i18n::t().filters.folder_hint, &item.title))
@@ -589,6 +643,10 @@ impl Launcher {
                     .into(),
                 )
             })
+            // "traduci in inglese  Tab: traduci in inglese"
+            .or(translate_hint)
+            // "google  Tab: cerca su Google"
+            .or(quicklink_hint)
             .or_else(|| {
                 // "file di ieri  Tab: solo Ieri"
                 let date = self.typed_date.as_ref()?;
@@ -957,7 +1015,9 @@ impl Launcher {
     }
 
     fn on_back_tab(&mut self, _: &BackTabPressed, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.is_in_settings() {
+        if self.quicklink_form_open() {
+            self.quicklink_form_move(false, window, cx);
+        } else if self.is_in_settings() {
             self.settings_switch_pane(window, cx);
         } else {
             self.select_previous(&SelectPrevious, window, cx);
@@ -1010,6 +1070,12 @@ impl Launcher {
             self.settings_dismiss(window, cx);
         } else if !self.query.is_empty() {
             self.input.update(cx, TextInput::clear);
+        } else if self.clipboard {
+            self.close_clipboard(cx);
+        } else if self.quicklink.is_some() {
+            self.clear_quicklink(cx);
+        } else if self.translate.command.is_some() {
+            self.clear_translation(cx);
         } else if self.has_tag() {
             self.clear_tags(cx);
         } else {
@@ -1018,6 +1084,14 @@ impl Launcher {
     }
 
     fn delete_item(&mut self, _: &DeleteItem, _: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.clipboard {
+            self.delete_clip(cx);
+            return;
+        }
+        if self.is_in_settings() {
+            self.delete_quicklink(cx);
+            return;
+        }
         self.snippets_delete(cx);
     }
 
@@ -1032,15 +1106,24 @@ impl Launcher {
         } else {
             item.action.clone()
         };
-        if let Action::System(command) = &action
-            && command.requires_confirmation()
-            && self.pending_confirmation.as_deref() != Some(item.id.as_str())
-        {
+        let destructive = match &action {
+            Action::System(command) => command.requires_confirmation(),
+            Action::Clipboard(lumen_core::ClipboardCommand::Clear) => true,
+            _ => false,
+        };
+        if destructive && self.pending_confirmation.as_deref() != Some(item.id.as_str()) {
             self.pending_confirmation = Some(item.id);
             cx.notify();
             return;
         }
 
+        // A translation not there yet: nothing to copy.
+        if matches!(&action, Action::CopyToClipboard(text) if text.is_empty()) {
+            return;
+        }
+        if self.clipboard_confirm(&action, window, cx) {
+            return;
+        }
         state::record_use(&item, cx);
         match action {
             Action::System(SystemCommand::LumenSettings) => {
@@ -1088,7 +1171,7 @@ impl Launcher {
     }
 
     fn desired_height(&self) -> f32 {
-        if self.is_in_settings() || self.is_in_snippets() {
+        if self.is_in_settings() || self.is_in_snippets() || self.clipboard {
             return theme::INPUT_HEIGHT + 1. + theme::MAX_LIST_HEIGHT + theme::FOOTER_HEIGHT;
         }
         if !self.has_search() {
@@ -1108,11 +1191,12 @@ impl Launcher {
         {
             list = list.max(theme::WEATHER_MIN_HEIGHT);
         }
-        if self
-            .items
-            .get(self.selected)
-            .is_some_and(|i| matches!(i.kind, ItemKind::Knowledge | ItemKind::Definition))
-        {
+        if self.items.get(self.selected).is_some_and(|i| {
+            matches!(
+                i.kind,
+                ItemKind::Knowledge | ItemKind::Definition | ItemKind::Translation
+            )
+        }) {
             list = list.max(theme::WIKI_MIN_HEIGHT);
         }
         if self
@@ -1210,7 +1294,7 @@ impl Launcher {
                         )
                     }),
             )
-            .when(selected, |d| {
+            .when(selected && item.id != clipboard::EMPTY_ID, |d| {
                 d.child(
                     div()
                         .flex_none()
@@ -1298,6 +1382,9 @@ impl Launcher {
         if selected.kind == ItemKind::Snippet {
             return Some(Self::render_snippet_preview(selected));
         }
+        if let Some(panel) = clipboard::render_clip_panel(selected, cx) {
+            return Some(panel);
+        }
         if selected.kind == ItemKind::Note
             && let Action::OpenNote(id) = &selected.action
             && let Some(note) = cx.global::<AppState>().notes.store.get(id)
@@ -1331,6 +1418,11 @@ impl Launcher {
             && let Some((word, lookup)) = &self.dictionary
         {
             return Some(Self::render_dictionary(word, lookup, cx));
+        }
+        if selected.kind == ItemKind::Translation
+            && let Some(panel) = self.render_translation()
+        {
+            return Some(panel);
         }
         Some(self.render_preview(selected, cx).into_any_element())
     }
@@ -2277,16 +2369,21 @@ fn glyph_for(item: &SearchItem) -> SharedString {
         },
         ItemKind::Knowledge => "📖".into(),
         ItemKind::Definition => "📘".into(),
+        ItemKind::Translation => "🌍".into(),
         ItemKind::Application => item.title.chars().next().map_or_else(
             || "?".into(),
             |c| c.to_uppercase().collect::<String>().into(),
         ),
+        ItemKind::Game => "🎮".into(),
         ItemKind::Command | ItemKind::Setting => "⚙".into(),
         ItemKind::Snippet => "📋".into(),
+        ItemKind::Clipboard if lumen_core::clipboard::is_link(&item.title) => "🔗".into(),
+        ItemKind::Clipboard => "📃".into(),
         ItemKind::Note => "📝".into(),
         ItemKind::Folder => "📁".into(),
         ItemKind::File | ItemKind::Content => "📄".into(),
         ItemKind::Web => "🌐".into(),
+        ItemKind::Quicklink => "🔗".into(),
     }
 }
 
@@ -2342,6 +2439,14 @@ impl Launcher {
     /// introduction or shows a file in its folder, and is not listed when
     /// the result has no second action.
     fn footer_hints(&self) -> (SharedString, SharedString) {
+        if self.clipboard {
+            let (keys, actions) = split_footer(
+                lumen_core::clipboard::text().footer,
+                None,
+                Secondary::Default,
+            );
+            return (keys.into(), actions.into());
+        }
         let m = i18n::t();
         let item = self.items.get(self.selected);
         let primary = item.map(SearchItem::action_hint);
@@ -2393,7 +2498,24 @@ impl Launcher {
                 .on_click(cx.listener(|this, _, _, cx| this.set_date(None, cx)))
                 .into_any_element()
         });
-        folder.into_iter().chain(filter).chain(date).collect()
+        let clipboard = self.clipboard.then(|| {
+            tag(
+                "clipboard-tag",
+                format!("📋 {}", lumen_core::clipboard::text().tag),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.close_clipboard(cx)))
+            .into_any_element()
+        });
+        let quicklink = self.render_quicklink_tag(cx);
+        let translation = self.render_translate_tag(cx);
+        clipboard
+            .into_iter()
+            .chain(quicklink)
+            .chain(translation)
+            .chain(folder)
+            .chain(filter)
+            .chain(date)
+            .collect()
     }
 }
 

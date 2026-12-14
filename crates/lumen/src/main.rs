@@ -234,6 +234,7 @@ fn main() -> anyhow::Result<()> {
     let weather = WeatherService::default();
     let wiki = WikiService::default();
     let dictionary = DictionaryService::default();
+    let translate = lumen_core::translate::TranslateService::new(config.translate.clone());
     let flights = FlightService::default();
     let stocks = StockService::default();
     let snippets = state::Snippets::load();
@@ -244,7 +245,12 @@ fn main() -> anyhow::Result<()> {
     let (timers_tx, timers_rx) = futures::channel::mpsc::unbounded::<()>();
     let mut timers = ui::timers::Timers::load(timers_tx);
     let _ = timers.listen(&config);
+    let (clipboard_tx, clipboard_rx) = futures::channel::mpsc::unbounded::<()>();
+    let (copied_tx, copied_rx) = futures::channel::mpsc::unbounded::<()>();
+    let mut clipboard = state::Clipboard::load(&config, clipboard_tx, copied_tx);
+    let _ = clipboard.listen(&config);
     let system_settings = state::SystemSettings::default();
+    let games = state::Games::default();
     let engine = Engine::new(
         &config,
         apps.clone(),
@@ -258,6 +264,7 @@ fn main() -> anyhow::Result<()> {
         snippets.store.clone(),
         notes.store.clone(),
         system_settings.index.clone(),
+        games.index.clone(),
     );
     let file_searcher = Arc::new(WindowsFileIndex::start(config.file_search.clone()));
     let file_index = file_searcher.clone();
@@ -303,6 +310,7 @@ fn main() -> anyhow::Result<()> {
                 weather,
                 wiki,
                 dictionary,
+                translate,
                 flights,
                 stocks,
                 usage_path,
@@ -310,9 +318,11 @@ fn main() -> anyhow::Result<()> {
                 notes,
                 timers,
                 system_settings,
+                games,
+                clipboard,
                 window: None,
                 opening: false,
-                settings_on_open: false,
+                show_on_open: None,
                 indexing_apps: false,
                 apps_indexed_at: None,
                 hotkey: listener,
@@ -322,9 +332,11 @@ fn main() -> anyhow::Result<()> {
             cx.on_window_closed(state::on_window_closed).detach();
             ui::refresh_theme(cx);
             state::load_system_settings(cx);
+            state::refresh_games(cx);
             forward_hotkey(hotkey_rx, cx);
             forward_notes_hotkey(notes_rx, cx);
             forward_timers_hotkey(timers_rx, cx);
+            forward_clipboard(clipboard_rx, copied_rx, cx);
             ui::timers::start(cx);
             forward_tray(tray_rx, cx);
             log::info!("Lumen ready: press {hotkey}");
@@ -361,6 +373,27 @@ fn forward_notes_hotkey(
 }
 
 /// Shows or hides the timers window on every press of its shortcut.
+/// Shows the clipboard history on every press of its shortcut, and
+/// refreshes it while shown when something new is copied.
+fn forward_clipboard(
+    mut presses: futures::channel::mpsc::UnboundedReceiver<()>,
+    mut copies: futures::channel::mpsc::UnboundedReceiver<()>,
+    cx: &mut gpui::App,
+) {
+    cx.spawn(async move |cx| {
+        while presses.next().await.is_some() {
+            cx.update(ui::toggle_clipboard);
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        while copies.next().await.is_some() {
+            cx.update(ui::clipboard_changed);
+        }
+    })
+    .detach();
+}
+
 fn forward_timers_hotkey(
     mut presses: futures::channel::mpsc::UnboundedReceiver<()>,
     cx: &mut gpui::App,

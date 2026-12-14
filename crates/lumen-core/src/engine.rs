@@ -6,14 +6,17 @@ use crate::config::Config;
 use crate::convert::{Conversion, Converter, RatesStore};
 use crate::dictionary::DictionaryService;
 use crate::flight::{FlightCode, FlightService};
+use crate::games::GameIndex;
 use crate::matcher::Query;
 use crate::notes::NoteStore;
 use crate::platform::FileHit;
 use crate::providers::{
-    AppIndex, AppsProvider, CalculatorProvider, ClockProvider, CommandsProvider,
-    DictionaryProvider, DirectProvider, FlightProvider, NotesProvider, Provider, SnippetsProvider,
-    StockProvider, SystemSettingsProvider, TimersProvider, WeatherProvider, WikiProvider,
+    AppIndex, AppsProvider, CalculatorProvider, ClipboardProvider, ClockProvider, CommandsProvider,
+    DictionaryProvider, DirectProvider, FlightProvider, GamesProvider, NotesProvider, Provider,
+    SnippetsProvider, StockProvider, SystemSettingsProvider, TimersProvider, WeatherProvider,
+    WikiProvider,
 };
+use crate::quicklinks::Quicklinks;
 use crate::snippets::SnippetStore;
 use crate::stocks::{StockQuery, StockService};
 use crate::system_settings::SettingsIndex;
@@ -31,10 +34,14 @@ pub struct Engine {
     weather: Option<WeatherProvider>,
     flights: bool,
     stocks: bool,
+    /// The games category: a keyword alone lists every game.
+    games: bool,
     /// World clock, Wikipedia and dictionary result categories.
     clock: bool,
     wikipedia: bool,
     dictionary: bool,
+    /// The quicklinks in use; the launcher reads them for its tag.
+    quicklinks: Quicklinks,
     usage: UsageStore,
     max_per_section: usize,
 }
@@ -61,6 +68,7 @@ impl Engine {
     /// `stocks` caches stock quotes, downloaded by the caller.
     /// `snippets` are the user's saved snippets, `notes` their notes.
     /// `settings` are the pages of the Windows Settings app, loaded by the caller.
+    /// `games` are the installed games, found by the caller.
     #[allow(clippy::too_many_arguments, reason = "the shared stores, built once")]
     pub fn new(
         config: &Config,
@@ -75,6 +83,7 @@ impl Engine {
         snippets: SnippetStore,
         notes: NoteStore,
         settings: SettingsIndex,
+        games: GameIndex,
     ) -> Self {
         let converter = config
             .converter
@@ -103,12 +112,19 @@ impl Engine {
         }
         providers.push(Box::new(DirectProvider));
         if results.applications {
-            providers.push(Box::new(AppsProvider::new(apps)));
+            providers.push(Box::new(AppsProvider::new(
+                apps,
+                results.games.then(|| games.clone()),
+            )));
+        }
+        if results.games {
+            providers.push(Box::new(GamesProvider::new(games)));
         }
         providers.push(Box::new(CommandsProvider::new(results.commands)));
         providers.push(Box::new(SnippetsProvider::new(snippets, results.snippets)));
         providers.push(Box::new(NotesProvider::new(notes, results.notes)));
         providers.push(Box::new(TimersProvider));
+        providers.push(Box::new(ClipboardProvider));
         if config.system_settings.enabled {
             // Before snippets, notes and timers.
             providers.insert(
@@ -128,11 +144,19 @@ impl Engine {
         if let Some(weather) = &weather {
             providers.insert(1.min(providers.len()), Box::new(weather.clone()));
         }
+        let quicklinks = Quicklinks::new(&config.quicklinks);
+        if !quicklinks.is_empty() {
+            providers.push(Box::new(crate::providers::QuicklinksProvider::new(
+                quicklinks.clone(),
+            )));
+        }
         let mut engine = Self::with_providers(providers, usage, config.max_results_per_section);
+        engine.quicklinks = quicklinks;
         engine.converter = converter;
         engine.weather = weather;
         engine.flights = config.flights.enabled;
         engine.stocks = config.stocks.enabled;
+        engine.games = results.games;
         engine.clock = results.clock;
         engine.wikipedia = results.wikipedia;
         engine.dictionary = results.dictionary;
@@ -150,9 +174,11 @@ impl Engine {
             weather: None,
             flights: false,
             stocks: false,
+            games: false,
             clock: true,
             wikipedia: true,
             dictionary: true,
+            quicklinks: Quicklinks::default(),
             usage,
             max_per_section: max_per_section.max(1),
         }
@@ -167,6 +193,17 @@ impl Engine {
         let mut items = Vec::new();
         for provider in &self.providers {
             provider.search(&query, &mut items);
+        }
+        if self.games && crate::games::is_list_keyword(raw) {
+            // Every game, by name, as many as there are.
+            let (games, rest): (Vec<_>, Vec<_>) =
+                items.into_iter().partition(|i| i.kind == ItemKind::Game);
+            let mut items = self.finish(rest);
+            let mut games = games;
+            games.sort_by_key(|item| std::cmp::Reverse(item.score));
+            items.extend(games);
+            items.sort_by_key(|item| std::cmp::Reverse(item.score));
+            return items;
         }
         self.finish(items)
     }
@@ -272,6 +309,11 @@ impl Engine {
         self.wikipedia.then(|| crate::wiki::parse_query(raw))?
     }
 
+    /// The quicklinks in use (none while switched off).
+    pub fn quicklinks(&self) -> &Quicklinks {
+        &self.quicklinks
+    }
+
     /// Remembers that `item` was opened, so it ranks higher next time.
     pub fn record_use(&mut self, item: &SearchItem) {
         if has_frecency(item.kind) {
@@ -315,6 +357,7 @@ fn has_frecency(kind: ItemKind) -> bool {
             | ItemKind::Clock
             | ItemKind::Knowledge
             | ItemKind::Definition
+            | ItemKind::Translation
             | ItemKind::Web
     )
 }
@@ -357,6 +400,7 @@ mod tests {
             SnippetStore::default(),
             NoteStore::default(),
             SettingsIndex::default(),
+            GameIndex::default(),
         )
     }
 
@@ -475,6 +519,7 @@ mod tests {
             SnippetStore::default(),
             NoteStore::default(),
             SettingsIndex::default(),
+            GameIndex::default(),
         );
         let apps_found = e
             .search("app")
@@ -509,6 +554,7 @@ mod tests {
                 SnippetStore::default(),
                 NoteStore::default(),
                 settings.clone(),
+                GameIndex::default(),
             )
             .search("appunti")
             .iter()
@@ -519,6 +565,66 @@ mod tests {
         assert_eq!(found(&config), 1);
         config.system_settings.enabled = false;
         assert_eq!(found(&config), 0);
+    }
+
+    #[test]
+    fn games_replace_their_shortcuts_and_a_keyword_lists_them_all() {
+        use crate::games::Launcher;
+        use crate::games::tests::game;
+        let _it = crate::i18n::scoped(crate::i18n::Lang::It);
+        let apps = AppIndex::default();
+        apps.replace(vec![AppEntry {
+            name: "Warframe".into(),
+            launch_id: "steam://rungameid/230410".into(),
+            path: None,
+        }]);
+        let games = GameIndex::default();
+        games.replace(
+            (0..10)
+                .map(|i| game(Launcher::Steam, &i.to_string(), &format!("Game {i}")))
+                .chain([game(Launcher::Steam, "230410", "Warframe")])
+                .collect(),
+        );
+        let engine = |config: &Config| {
+            Engine::new(
+                config,
+                apps.clone(),
+                UsageStore::default(),
+                RatesStore::default(),
+                WeatherService::default(),
+                WikiService::default(),
+                DictionaryService::default(),
+                FlightService::default(),
+                StockService::default(),
+                SnippetStore::default(),
+                NoteStore::default(),
+                SettingsIndex::default(),
+                games.clone(),
+            )
+        };
+        let mut config = Config::default();
+        let found = engine(&config).search("warframe");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, ItemKind::Game);
+        // Not capped at max_results_per_section.
+        let all = engine(&config).search("giochi");
+        assert_eq!(all.iter().filter(|i| i.kind == ItemKind::Game).count(), 11);
+        assert_eq!(all[0].title, "Game 0");
+        // A name search stays capped.
+        let named = engine(&config).search("game");
+        assert_eq!(
+            named.iter().filter(|i| i.kind == ItemKind::Game).count(),
+            11
+        );
+        assert_eq!(
+            engine(&config).search("gam").len(),
+            config.max_results_per_section
+        );
+        config.results.games = false;
+        let found = engine(&config).search("warframe");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].kind, ItemKind::Application);
+        assert!(engine(&config).search("giochi").is_empty());
     }
 
     #[test]
@@ -549,6 +655,7 @@ mod tests {
             SnippetStore::default(),
             NoteStore::default(),
             SettingsIndex::default(),
+            GameIndex::default(),
         );
         // Only "Create a note" and "Open notes", which are always found.
         assert!(

@@ -11,6 +11,7 @@
 //! launching, the global hotkey) is expressed through the traits in
 //! [`platform`] and implemented by the `lumen-windows` crate.
 
+pub mod clipboard;
 pub mod config;
 pub mod content_search;
 pub mod convert;
@@ -21,6 +22,7 @@ pub mod file_date;
 pub mod file_filter;
 pub mod file_index;
 pub mod flight;
+pub mod games;
 pub mod hotkey;
 pub mod i18n;
 pub mod item;
@@ -30,12 +32,14 @@ pub mod notes;
 pub mod platform;
 pub mod preview;
 pub mod providers;
+pub mod quicklinks;
 pub mod sections;
 pub mod settings;
 pub mod snippets;
 pub mod stocks;
 pub mod system_settings;
 pub mod timers;
+pub mod translate;
 pub mod usage;
 pub mod util;
 pub mod weather;
@@ -47,5 +51,6 @@ pub use config::Config;
 pub use engine::Engine;
 pub use error::{Error, Result};
 pub use item::{
-    Action, ItemKind, NoteCommand, SearchItem, SnippetCommand, SystemCommand, TimerCommand,
+    Action, ClipboardCommand, ItemKind, NoteCommand, SearchItem, SnippetCommand, SystemCommand,
+    TimerCommand,
 };

@@ -23,6 +23,8 @@
 //! | Alarm sound          | `PlaySoundW` (sound scheme alias or `%SystemRoot%\Media\*.wav`)    |
 //! | Window position      | `WM_EXITSIZEMOVE`, `EnumDisplayMonitors`, `GetDpiForMonitor`       |
 //! | Settings pages       | `AllSystemSettings_*.xml` + `SHLoadIndirectString`                 |
+//! | Clipboard history    | `AddClipboardFormatListener`, DPAPI (`CryptProtectData`), `SendInput` |
+//! | Installed games      | Launchers' manifests and registry keys, `PackageFamilyNameFromId`  |
 //!
 //! On other platforms the same types exist but return
 //! [`lumen_core::Error::Unsupported`], so the workspace still builds and
@@ -35,6 +37,8 @@ mod apps;
 #[cfg(windows)]
 mod autostart;
 #[cfg(windows)]
+mod clipboard;
+#[cfg(windows)]
 mod com;
 #[cfg(windows)]
 mod elevation;
@@ -46,6 +50,8 @@ mod file_index;
 mod floating;
 #[cfg(windows)]
 mod frame;
+#[cfg(windows)]
+mod games;
 #[cfg(windows)]
 mod hotkey;
 #[cfg(windows)]
@@ -90,6 +96,8 @@ pub use apps::ShellAppDiscovery;
 #[cfg(windows)]
 pub use autostart::{AUTOSTART_ARG, set_launch_at_startup};
 #[cfg(windows)]
+pub use clipboard::{ClipboardMonitor, DpapiProtector, Pasted, foreground_window, paste_into};
+#[cfg(windows)]
 pub use elevation::is_elevated;
 #[cfg(windows)]
 pub use executor::ShellExecutor;
@@ -99,6 +107,8 @@ pub use file_index::{HELPER_ARG, WindowsFileIndex, run_index_helper};
 pub use floating::{make_floating, set_always_on_top};
 #[cfg(windows)]
 pub use frame::{on_window_moved, remove_window_frame};
+#[cfg(windows)]
+pub use games::WindowsGameCatalog;
 #[cfg(windows)]
 pub use hotkey::HotkeyListener;
 #[cfg(windows)]
@@ -135,11 +145,12 @@ pub use windows_search::WindowsSearch;
 mod unsupported;
 #[cfg(not(windows))]
 pub use unsupported::{
-    AUTOSTART_ARG, HELPER_ARG, HotkeyListener, INSTALL_ARG, SERVICE_ARG, Setup, ShellAppDiscovery,
-    ShellExecutor, ShellFileInspector, ShellIconLoader, SingleInstance, TrayCommand, TrayIcon,
-    UNINSTALL_ARG, WinHttpClient, WindowsFileIndex, WindowsSearch, WindowsSettingsCatalog,
+    AUTOSTART_ARG, ClipboardMonitor, DpapiProtector, HELPER_ARG, HotkeyListener, INSTALL_ARG,
+    Pasted, SERVICE_ARG, Setup, ShellAppDiscovery, ShellExecutor, ShellFileInspector,
+    ShellIconLoader, SingleInstance, TrayCommand, TrayIcon, UNINSTALL_ARG, WinHttpClient,
+    WindowsFileIndex, WindowsGameCatalog, WindowsSearch, WindowsSettingsCatalog, foreground_window,
     harden_dll_search, is_elevated, is_installed_copy, launch_installed, local_time_of,
-    make_floating, message, monitors, on_window_moved, play_sound, remove_window_frame,
+    make_floating, message, monitors, on_window_moved, paste_into, play_sound, remove_window_frame,
     run_index_helper, run_install, run_service, run_uninstall, service_log_dir, set_always_on_top,
     set_launch_at_startup, settings_icons_font, setup_action, stop_sound, system_uses_light_theme,
 };

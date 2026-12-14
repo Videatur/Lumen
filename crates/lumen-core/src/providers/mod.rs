@@ -5,12 +5,15 @@
 
 mod apps;
 mod calculator;
+mod clipboard;
 mod clock;
 mod commands;
 mod dictionary;
 mod direct;
 mod flight;
+mod games;
 mod notes;
+mod quicklinks;
 mod snippets;
 mod stocks;
 mod system_settings;
@@ -20,12 +23,17 @@ mod wiki;
 
 pub use apps::{AppIndex, AppsProvider};
 pub use calculator::CalculatorProvider;
+pub use clipboard::ClipboardProvider;
 pub use clock::ClockProvider;
 pub use commands::CommandsProvider;
 pub use dictionary::DictionaryProvider;
 pub use direct::DirectProvider;
 pub use flight::FlightProvider;
+pub use games::GamesProvider;
 pub use notes::NotesProvider;
+pub use quicklinks::{
+    QuicklinksProvider, link_row as quicklink_row, search_row as quicklink_search_row,
+};
 pub use snippets::SnippetsProvider;
 pub use stocks::StockProvider;
 pub use system_settings::SystemSettingsProvider;

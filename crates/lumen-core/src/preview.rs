@@ -73,7 +73,7 @@ impl SearchItem {
     /// thumbnail of a file (pictures, videos, PDF...) or an app's icon.
     pub fn preview_source(&self) -> Option<String> {
         match &self.action {
-            Action::LaunchApp { .. } => self.icon_source(),
+            Action::LaunchApp { .. } | Action::LaunchGame { .. } => self.icon_source(),
             Action::OpenPath(path) => {
                 let path = path.display().to_string();
                 (!is_remote_path(&path)).then_some(path)
@@ -97,13 +97,17 @@ pub fn build(item: &SearchItem, details: Option<&FileDetails>) -> Preview {
                 m.store_app.to_owned()
             }
         }
+        // The launcher it was installed with.
+        ItemKind::Game => item.subtitle.clone(),
         ItemKind::Folder => type_name.unwrap_or_else(|| m.folder.to_owned()),
         ItemKind::File | ItemKind::Content => type_name.unwrap_or_else(|| m.file.to_owned()),
         ItemKind::Command => m.system_command.to_owned(),
         ItemKind::Setting => m.system_settings.subtitle.to_owned(),
         ItemKind::Snippet => m.snippets.section.to_owned(),
         ItemKind::Note => crate::notes::text().section.to_owned(),
+        ItemKind::Clipboard => crate::clipboard::text().section.to_owned(),
         ItemKind::Web => m.open_address.to_owned(),
+        ItemKind::Quicklink => crate::quicklinks::text().section.to_owned(),
         ItemKind::Calculator => m.section_calculator.to_owned(),
         ItemKind::Weather => m.section_weather.to_owned(),
         ItemKind::Flight => crate::flight::text().section.to_owned(),
@@ -112,6 +116,7 @@ pub fn build(item: &SearchItem, details: Option<&FileDetails>) -> Preview {
         ItemKind::Timer => crate::timers::text().section.to_owned(),
         ItemKind::Knowledge => crate::wiki::text().section.to_owned(),
         ItemKind::Definition => crate::dictionary::text().section.to_owned(),
+        ItemKind::Translation => crate::translate::text().section.to_owned(),
     };
     if let Some(d) = details {
         if let Some(version) = &d.version {
@@ -137,6 +142,7 @@ pub fn build(item: &SearchItem, details: Option<&FileDetails>) -> Preview {
         | ItemKind::Snippet
         | ItemKind::Note
         | ItemKind::Web
+        | ItemKind::Quicklink
         | ItemKind::Calculator
         | ItemKind::Weather
         | ItemKind::Flight
@@ -144,13 +150,20 @@ pub fn build(item: &SearchItem, details: Option<&FileDetails>) -> Preview {
         | ItemKind::Clock
         | ItemKind::Timer
         | ItemKind::Knowledge
-        | ItemKind::Definition => {
+        | ItemKind::Definition
+        | ItemKind::Translation => {
             if !item.subtitle.is_empty() {
                 rows.push((m.label_details, item.subtitle.clone()));
             }
         }
         // The page and keywords come from the index: see [`setting_rows`].
-        ItemKind::Setting => {}
+        // The clipboard history has a panel of its own.
+        ItemKind::Setting | ItemKind::Clipboard => {}
+        ItemKind::Game => {
+            if let Some(Action::RevealPath(dir)) = &item.secondary_action {
+                rows.push((m.label_location, dir.display().to_string()));
+            }
+        }
     }
     if let Some(target) = details.and_then(|d| d.target.as_ref()) {
         rows.push((m.label_target, target.display().to_string()));

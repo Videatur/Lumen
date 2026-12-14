@@ -5,6 +5,71 @@ All notable changes to Lumen are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- **Games**: a new *Games* section, like Raycast's, lists the games installed with Steam
+  (every library folder, localized names), Epic Games, GOG, Ubisoft Connect, Battle.net,
+  Riot (League of Legends, Teamfight Tactics), Rockstar Games and the Xbox app, with their
+  icon; <kbd>Enter</kbd> starts the game through its launcher, <kbd>Ctrl</kbd>+<kbd>Enter</kbd>
+  opens its folder. Typing `games` (or `giochi`, `spiele`… in the interface language)
+  lists them all. Their Start-menu shortcuts no longer appear among the applications. The
+  list is read in the background and checked again (at most once a minute) when the
+  launcher opens, so a game just installed shows up. Switch it off in
+  *Settings → Results* (`results.games`). EA app games are not listed yet.
+- **Clipboard history**, as in Spotlight: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> or the
+  keyword `appunti` (`clipboard` in English) lists the text copied recently, grouped by day,
+  with a panel showing the text, the app it came from and when it was copied.
+  <kbd>Enter</kbd> pastes it into the window that was in front, <kbd>Ctrl</kbd>+<kbd>Enter</kbd>
+  copies it, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Del</kbd> deletes it. Off by default: switch
+  it on in *Settings → Clipboard* (`[clipboard]`), where you choose how long entries are
+  kept (30 minutes to 30 days), the hotkey and the apps to ignore (password managers such
+  as KeePass, Bitwarden and 1Password by default). Content that apps mark as private is
+  never recorded, and the history is stored encrypted for your Windows account (DPAPI).
+- **Quicklinks**, as in Raycast: 15 built-in sites (`google`, `youtube`, `wikipedia`, `maps`,
+  `translate`, `amazon`, `github`, `chatgpt`, `claude`…) followed by a search
+  (`google gatti`) open the search directly; <kbd>Tab</kbd> on a keyword turns it into a tag
+  (🔗 Google) so that everything typed next is searched there. Add your own links with a
+  `{query}` placeholder, or switch built-in ones off, in *Settings → Quicklinks*
+  (`[quicklinks]`).
+- **Text translation**: `traduci in inglese` (or `translate to German`, in any interface
+  language) followed by <kbd>Tab</kbd> turns into a tag (🌍 Rileva lingua → Inglese); the
+  text typed next is translated in a side panel and <kbd>Enter</kbd> copies the translation.
+  Works out of the box with MyMemory, or with Azure AI Translator (2 million characters a
+  month free) once a key and region are set in *Settings → Traduzione* (`[translate]`).
+- **Notes formatting toolbar**, like Raycast Notes: a row of buttons at the bottom of an open
+  note (headings, bold, italic, strikethrough, code, link, lists, tasks, quote, code block)
+  showing the block the cursor is in, with tooltips naming each shortcut, and the word count
+  on the right.
+- `lumen.exe` carries version information (shown in *Properties → Details*), taken from the
+  workspace version.
+
+### Fixed
+
+- Settings: a text field (an API key, say) is saved when you click another row, as with
+  <kbd>Enter</kbd>, instead of being discarded.
+
+### Security
+
+- Game discovery ignores network (UNC), device and mapped network paths found in launcher
+  manifests, so a crafted manifest cannot make Lumen contact a remote server; the manifests
+  and the game executables are used only when owned by `SYSTEM`, the administrators,
+  `TrustedInstaller` or the current user, and paths with alternate data streams are
+  rejected.
+- The Riot client is located from the registry before the `RiotClientInstalls.json` file in
+  `%ProgramData%`, which any user can write.
+- With an Azure key set, a failed translation reports the error (an invalid key, say)
+  instead of silently sending the text to MyMemory.
+- Request URLs (which can hold the text being translated) are no longer written to errors
+  and logs, nor is the text of a failed action.
+- URLs opened from the launcher and quicklinks are checked more strictly: quotes,
+  whitespace and control characters, `@` and backslashes in the host are rejected.
+- The clipboard history checks again, after opening the clipboard, that the content is not
+  marked as excluded from history.
+
 ## [0.3.2] - 2026-12-14
 
 ### Added
@@ -139,9 +204,10 @@ First public release.
   previous kept as `*.old.log`.
 - CI workflow running `cargo fmt`, `cargo clippy` (pedantic) and `cargo test`.
 
-[Unreleased]: https://github.com/Videatur/Lumen/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/Videatur/Lumen/compare/v0.4.0...HEAD
 [0.1.0]: https://github.com/Videatur/Lumen/releases/tag/v0.1.0
 [0.2.0]: https://github.com/Videatur/Lumen/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Videatur/Lumen/releases/tag/v0.3.0
 [0.3.1]: https://github.com/Videatur/Lumen/releases/tag/v0.3.1
 [0.3.2]: https://github.com/Videatur/Lumen/releases/tag/v0.3.2
+[0.4.0]: https://github.com/Videatur/Lumen/releases/tag/v0.4.0
