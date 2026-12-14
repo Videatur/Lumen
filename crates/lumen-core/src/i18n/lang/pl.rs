@@ -157,6 +157,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Kursy walut z {} · Frankfurter (EBC)",
     connectors: &["na", "w"],
+    percent_of: &["z", "ze"],
 
     filters: FilterText {
         hint: "Tab: tylko {}",

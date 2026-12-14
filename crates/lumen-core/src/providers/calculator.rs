@@ -14,7 +14,7 @@ const TIME_BUDGET: Duration = Duration::from_millis(40);
 
 /// Unit and currency conversion through [`Converter`] (`7km`, `7 usd`),
 /// then maths and base conversion through [`fend_core`]
-/// (`2+2`, `sqrt(2)`, `0xff to decimal`, `20% of 80`).
+/// (`2+2`, `sqrt(2)`, `0xff to decimal`); `N%` means N/100 (`20% di 80`).
 #[derive(Debug, Default, Clone)]
 pub struct CalculatorProvider {
     converter: Option<Converter>,
@@ -64,13 +64,84 @@ fn normalize(text: &str) -> String {
     }
 }
 
+/// Whether `word` applies a percentage to what follows ("of", "di", "von").
+fn is_percent_of(word: &str) -> bool {
+    let word = word.to_lowercase();
+    i18n::keyword_languages().any(|m| m.percent_of.contains(&word.as_str()))
+}
+
+/// Turns every percentage `N%` into the number `N/100`, so `20% * 100`
+/// is 20 (fend would answer 2000%) and `20% di 80` is 16 in any language.
+/// A `%` followed by a number stays the remainder operator (`10 % 3`).
+fn rewrite_percent(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '%' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let rewritten = percent_operand(&out).and_then(|start| {
+            let mut next = i + 1;
+            while chars.get(next).is_some_and(|c| c.is_whitespace()) {
+                next += 1;
+            }
+            match chars.get(next) {
+                None => Some((start, next, false)),
+                Some(c) if "+-*/^)×÷−".contains(*c) => Some((start, next, false)),
+                Some(c) if c.is_alphabetic() => {
+                    let end = (next..chars.len())
+                        .find(|&j| !(chars[j].is_alphabetic() || "'’".contains(chars[j])))
+                        .unwrap_or(chars.len());
+                    let word: String = chars[next..end].iter().collect();
+                    is_percent_of(&word).then_some((start, end, true))
+                }
+                _ => None,
+            }
+        });
+        if let Some((start, resume, of)) = rewritten {
+            let number = out.split_off(start);
+            out.push('(');
+            out.push_str(number.trim_end());
+            out.push_str("/100)");
+            if of {
+                out.push_str(" *");
+            } else if resume > i + 1 {
+                out.push(' ');
+            }
+            i = resume;
+        } else {
+            out.push('%');
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Byte offset in `before` where the number just before a `%` starts.
+fn percent_operand(before: &str) -> Option<usize> {
+    let trimmed = before.trim_end();
+    let start = trimmed
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| c.is_ascii_digit() || *c == '.')
+        .last()?
+        .0;
+    trimmed[start..]
+        .chars()
+        .any(|c| c.is_ascii_digit())
+        .then_some(start)
+}
+
 /// Evaluates `text`, returning the formatted result if it is a meaningful
 /// calculation (not a bare echo of a number).
 pub fn evaluate(text: &str) -> Option<String> {
     if !looks_like_math(text) {
         return None;
     }
-    let expr = normalize(text);
+    let expr = rewrite_percent(&normalize(text));
     if expr.is_empty() {
         return None;
     }
@@ -164,6 +235,72 @@ mod tests {
         assert_eq!(evaluate("notepad"), None);
         assert_eq!(evaluate("42"), None);
         assert_eq!(evaluate("chrome 2"), None);
+    }
+
+    #[test]
+    fn percent_is_a_hundredth() {
+        assert_eq!(evaluate("20% * 100").as_deref(), Some("20"));
+        assert_eq!(evaluate("20%*100").as_deref(), Some("20"));
+        assert_eq!(evaluate("100 * 20%").as_deref(), Some("20"));
+        assert_eq!(evaluate("50%").as_deref(), Some("0.5"));
+        assert_eq!(evaluate("12.5% * 8").as_deref(), Some("1"));
+        assert_eq!(evaluate("100 + 20%").as_deref(), Some("100.2"));
+    }
+
+    #[test]
+    fn percent_sign_before_a_number_is_the_remainder() {
+        assert_eq!(evaluate("10 % 3").as_deref(), Some("1"));
+        assert_eq!(evaluate("10%3").as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn percent_of_in_english_always() {
+        let _it = i18n::scoped(i18n::Lang::It);
+        assert_eq!(evaluate("20% of 80").as_deref(), Some("16"));
+        assert_eq!(evaluate("20 % of 80").as_deref(), Some("16"));
+    }
+
+    #[test]
+    fn percent_of_in_every_language() {
+        let cases = [
+            (i18n::Lang::It, "20 % di 80"),
+            (i18n::Lang::It, "20% DEL 80"),
+            (i18n::Lang::De, "20 % von 80"),
+            (i18n::Lang::Fr, "20 % de 80"),
+            (i18n::Lang::Es, "20% de 80"),
+            (i18n::Lang::Pt, "20% de 80"),
+            (i18n::Lang::Nl, "20% van 80"),
+            (i18n::Lang::Sv, "20 % av 80"),
+            (i18n::Lang::Da, "20 % af 80"),
+            (i18n::Lang::Fi, "20 % luvusta 80"),
+            (i18n::Lang::Et, "20% arvust 80"),
+            (i18n::Lang::Pl, "20% z 80"),
+            (i18n::Lang::Cs, "20 % z 80"),
+            (i18n::Lang::Sk, "20 % z 80"),
+            (i18n::Lang::Sl, "20 % od 80"),
+            (i18n::Lang::Hr, "20 % od 80"),
+            (i18n::Lang::Bg, "20% от 80"),
+            (i18n::Lang::El, "20% του 80"),
+            (i18n::Lang::Lt, "20 % iš 80"),
+            (i18n::Lang::Lv, "20% no 80"),
+            (i18n::Lang::Ro, "20% din 80"),
+            (i18n::Lang::Ga, "20% de 80"),
+            (i18n::Lang::Mt, "20% ta' 80"),
+        ];
+        for (lang, query) in cases {
+            let _guard = i18n::scoped(lang);
+            assert_eq!(evaluate(query).as_deref(), Some("16"), "{lang:?} {query:?}");
+        }
+        let _it = i18n::scoped(i18n::Lang::It);
+        assert_eq!(evaluate("2,5% di 640").as_deref(), Some("16"));
+    }
+
+    #[test]
+    fn percent_rewrite_shape() {
+        assert_eq!(rewrite_percent("20% * 100"), "(20/100) * 100");
+        assert_eq!(rewrite_percent("20 % of 100"), "(20/100) * 100");
+        assert_eq!(rewrite_percent("10 % 3"), "10 % 3");
+        assert_eq!(rewrite_percent("x% * 2"), "x% * 2");
     }
 
     #[test]

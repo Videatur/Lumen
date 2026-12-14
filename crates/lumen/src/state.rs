@@ -72,6 +72,8 @@ pub struct AppState {
     pub usage_path: Option<PathBuf>,
     pub snippets: Snippets,
     pub notes: Notes,
+    /// Timers, the stopwatch, alarms and their window.
+    pub timers: crate::ui::timers::Timers,
     /// Pages of the Windows Settings app, loaded in the background.
     pub system_settings: SystemSettings,
     pub window: Option<WindowHandle<Launcher>>,
@@ -421,7 +423,14 @@ pub fn apply_config(config: Config, cx: &mut App) -> Result<(), ApplyError> {
         let _ = state.notes.listen(&old);
         return Err(ApplyError::HotkeyUnavailable);
     }
+    if config.timers.hotkey != state.config.timers.hotkey && state.timers.listen(&config).is_err() {
+        let old = state.config.clone();
+        let _ = state.timers.listen(&old);
+        return Err(ApplyError::HotkeyUnavailable);
+    }
     let on_top_changed = config.notes.always_on_top != state.config.notes.always_on_top;
+    let timers_on_top_changed = config.timers.always_on_top != state.config.timers.always_on_top;
+    let sound_changed = config.timers.sound != state.config.timers.sound;
     if config.language != state.config.language {
         i18n::init(lumen_windows::system_locale(config.language_override()));
     }
@@ -451,6 +460,12 @@ pub fn apply_config(config: Config, cx: &mut App) -> Result<(), ApplyError> {
     state.config = config;
     if on_top_changed {
         crate::ui::notes::apply_always_on_top(cx);
+    }
+    if timers_on_top_changed {
+        crate::ui::timers::apply_always_on_top(cx);
+    }
+    if sound_changed {
+        crate::ui::timers::preview_sound(cx);
     }
     refresh_rates(cx);
     load_system_settings(cx);
@@ -539,5 +554,8 @@ pub fn on_window_closed(cx: &mut App, id: WindowId) {
     }
     if state.notes.window.is_some_and(|w| w.window_id() == id) {
         state.notes.window = None;
+    }
+    if state.timers.window.is_some_and(|w| w.window_id() == id) {
+        state.timers.window = None;
     }
 }

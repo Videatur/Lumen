@@ -160,6 +160,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Валутни курсове от {} · Frankfurter (ЕЦБ)",
     connectors: &["в", "към"],
+    percent_of: &["от"],
 
     filters: FilterText {
         hint: "Tab: само {}",

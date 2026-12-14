@@ -64,3 +64,8 @@ aerodatabox_service = "api.market"  # where the key comes from: "api.market" or 
 [notes]
 hotkey = "alt+n"            # shows or hides the notes window; empty for none
 always_on_top = true
+
+[timers]
+hotkey = ""                 # shows or hides the timers window, e.g. "alt+t"; empty for none
+always_on_top = true
+sound = "default"           # "default" (Windows alarm sound) or Alarm01..Alarm10, Ring01..Ring10

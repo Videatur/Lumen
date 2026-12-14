@@ -129,6 +129,12 @@ pub fn make_floating(_hwnd: isize, _on_top: bool) {}
 /// Nothing to do off Windows.
 pub fn set_always_on_top(_hwnd: isize, _on_top: bool) {}
 
+/// No sound off Windows.
+pub fn play_sound(_sound: &str, _looping: bool) {}
+
+/// No sound off Windows.
+pub fn stop_sound() {}
+
 /// The time zone is unknown off Windows: UTC.
 pub fn local_time_of(unix_seconds: i64) -> Option<lumen_core::preview::LocalTime> {
     lumen_core::notes::utc_time(unix_seconds)

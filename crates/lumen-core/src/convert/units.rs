@@ -1693,7 +1693,51 @@ static UNITS: &[Unit] = &[
         ("radian", "radians"),
         "rad",
         "deg",
-        &["rad", "radiante", "radianti", "radian", "radians"],
+        &[
+            "rad",
+            "radiante",
+            "radianti",
+            "radian",
+            "radians",
+            // The other EU languages (de/fr/es/pt/nl/sv also have names.rs).
+            "radiant",
+            "radianten",
+            "radiants",
+            "radián",
+            "radiánů",
+            "radiány",
+            "radiánov",
+            "radiánok",
+            "radiánt",
+            "radiano",
+            "radianos",
+            "radiaan",
+            "radialen",
+            "radiaani",
+            "radiaania",
+            "radiaanid",
+            "radiāns",
+            "radiāni",
+            "radianas",
+            "radianai",
+            "radianų",
+            "radianów",
+            "radiany",
+            "radianer",
+            "radiani",
+            "radijan",
+            "radijana",
+            "radijani",
+            "радиан",
+            "радиана",
+            "радиани",
+            "ακτίνιο",
+            "ακτίνια",
+            "raidian",
+            "raidiain",
+            "radjan",
+            "radjani",
+        ],
     ),
     unit(
         "grad",
@@ -1844,6 +1888,70 @@ pub fn by_id(id: &str) -> Option<&'static Unit> {
     UNITS.iter().find(|u| u.id == id)
 }
 
+/// "Degree" in every supported language. Alone it means a temperature
+/// (`30 gradi`), next to an angle unit an angle (`90 gradi in radianti`).
+pub const DEGREE_WORDS: &[&str] = &[
+    "°",
+    "º",
+    "gradi",
+    "grado",
+    "degree",
+    "degrees",
+    "grad",
+    "grader",
+    "degré",
+    "degrés",
+    "grados",
+    "grau",
+    "graus",
+    "graad",
+    "graden",
+    "stopień",
+    "stopnie",
+    "stopni",
+    "stupeň",
+    "stupně",
+    "stupňů",
+    "stupňov",
+    "fok",
+    "fokos",
+    "aste",
+    "astetta",
+    "kraad",
+    "kraadi",
+    "grāds",
+    "grādi",
+    "grādu",
+    "laipsnis",
+    "laipsniai",
+    "laipsnių",
+    "stopinja",
+    "stopinj",
+    "stopinje",
+    "stupanj",
+    "stupnja",
+    "stupnjeva",
+    "градус",
+    "градуса",
+    "градуси",
+    "βαθμός",
+    "βαθμοί",
+    "βαθμούς",
+    "βαθμών",
+    "céim",
+    "céimeanna",
+    "gradu",
+];
+
+/// The unit of `token` when the other side of the conversion is `other`:
+/// a [`DEGREE_WORDS`] token next to an angle unit is an angle.
+pub fn lookup_beside(token: &str, other: &Unit, allow_short: bool) -> Option<&'static Unit> {
+    if other.category == Angle && DEGREE_WORDS.contains(&token) {
+        return by_id("deg");
+    }
+    lookup(token, allow_short)
+}
+
 /// Finds the unit typed as `token` (already normalized, see
 /// `normalize_unit`). `allow_short` also accepts the one-letter
 /// temperature aliases.
@@ -1860,6 +1968,7 @@ pub fn lookup(token: &str, allow_short: bool) -> Option<&'static Unit> {
                 })
                 .find_map(|(id, _, _)| by_id(id))
         })
+        .or_else(|| DEGREE_WORDS.contains(&token).then(|| by_id("c")).flatten())
 }
 
 #[cfg(test)]
@@ -1887,6 +1996,15 @@ mod tests {
                 assert!(seen.insert(*alias), "duplicate alias {alias}");
                 assert_eq!(super::super::normalize_unit(alias), *alias, "{alias}");
             }
+        }
+    }
+
+    #[test]
+    fn degree_words_are_unique_and_normalized() {
+        let mut seen = std::collections::HashSet::new();
+        for word in DEGREE_WORDS {
+            assert!(seen.insert(*word), "duplicate {word}");
+            assert_eq!(super::super::normalize_unit(word), *word, "{word}");
         }
     }
 

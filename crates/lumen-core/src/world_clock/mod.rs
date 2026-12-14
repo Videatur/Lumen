@@ -19,7 +19,7 @@ use jiff::tz::{Offset, TimeZone};
 pub use convert::TimeConversion;
 pub use places::fold;
 pub use query::{ClockQuery, parse_query};
-pub use text::{ClockText, text};
+pub use text::{ClockText, of, text};
 
 use crate::i18n;
 

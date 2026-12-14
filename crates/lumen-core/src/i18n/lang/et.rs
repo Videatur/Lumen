@@ -155,6 +155,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Vahetuskursid seisuga {} · Frankfurter (EKP)",
     connectors: &[],
+    percent_of: &["arvust"],
 
     filters: FilterText {
         hint: "Tab: ainult {}",

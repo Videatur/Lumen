@@ -323,7 +323,8 @@ mod tests {
                 .chain(m.weather_prefixes.iter().map(|(p, _)| p))
                 .chain(m.weather_suffixes)
                 .chain(m.weather_prepositions)
-                .chain(m.connectors);
+                .chain(m.connectors)
+                .chain(m.percent_of);
             for keyword in keywords {
                 assert_eq!(*keyword, keyword.to_lowercase(), "{lang:?}");
                 assert!(!keyword.is_empty(), "{lang:?}");

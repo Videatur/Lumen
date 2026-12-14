@@ -67,7 +67,8 @@ impl FileKind {
         }
     }
 
-    fn text(self, messages: &'static i18n::Messages) -> &'static i18n::CommandText {
+    /// Name and keywords in the language of `messages`.
+    pub fn text(self, messages: &'static i18n::Messages) -> &'static i18n::CommandText {
         &messages.filters.kinds[self as usize]
     }
 

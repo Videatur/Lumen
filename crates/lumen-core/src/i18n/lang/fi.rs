@@ -161,6 +161,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Valuuttakurssit {} · Frankfurter (EKP)",
     connectors: &[],
+    percent_of: &["luvusta"],
 
     filters: FilterText {
         hint: "Tab: vain {}",

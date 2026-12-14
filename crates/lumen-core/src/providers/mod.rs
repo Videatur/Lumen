@@ -13,6 +13,7 @@ mod flight;
 mod notes;
 mod snippets;
 mod system_settings;
+mod timers;
 mod weather;
 mod wiki;
 
@@ -26,6 +27,7 @@ pub use flight::FlightProvider;
 pub use notes::NotesProvider;
 pub use snippets::SnippetsProvider;
 pub use system_settings::SystemSettingsProvider;
+pub use timers::TimersProvider;
 pub use weather::WeatherProvider;
 pub use wiki::WikiProvider;
 

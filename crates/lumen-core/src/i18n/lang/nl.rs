@@ -161,6 +161,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Wisselkoersen van {} · Frankfurter (ECB)",
     connectors: &["naar", "in"],
+    percent_of: &["van"],
 
     filters: FilterText {
         hint: "Tab: alleen {}",

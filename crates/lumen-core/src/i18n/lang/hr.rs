@@ -161,6 +161,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Tečajevi od {} · Frankfurter (ESB)",
     connectors: &["u"],
+    percent_of: &["od"],
 
     filters: FilterText {
         hint: "Tab: samo {}",

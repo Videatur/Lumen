@@ -237,6 +237,9 @@ fn main() -> anyhow::Result<()> {
     let mut notes = state::Notes::load(notes_tx);
     // A shortcut already taken leaves the notes reachable from the launcher.
     let _ = notes.listen(&config);
+    let (timers_tx, timers_rx) = futures::channel::mpsc::unbounded::<()>();
+    let mut timers = ui::timers::Timers::load(timers_tx);
+    let _ = timers.listen(&config);
     let system_settings = state::SystemSettings::default();
     let engine = Engine::new(
         &config,
@@ -299,6 +302,7 @@ fn main() -> anyhow::Result<()> {
                 usage_path,
                 snippets,
                 notes,
+                timers,
                 system_settings,
                 window: None,
                 opening: false,
@@ -313,6 +317,8 @@ fn main() -> anyhow::Result<()> {
             state::load_system_settings(cx);
             forward_hotkey(hotkey_rx, cx);
             forward_notes_hotkey(notes_rx, cx);
+            forward_timers_hotkey(timers_rx, cx);
+            ui::timers::start(cx);
             forward_tray(tray_rx, cx);
             log::info!("Lumen ready: press {hotkey}");
             if autostart {
@@ -342,6 +348,19 @@ fn forward_notes_hotkey(
     cx.spawn(async move |cx| {
         while presses.next().await.is_some() {
             cx.update(ui::notes::toggle);
+        }
+    })
+    .detach();
+}
+
+/// Shows or hides the timers window on every press of its shortcut.
+fn forward_timers_hotkey(
+    mut presses: futures::channel::mpsc::UnboundedReceiver<()>,
+    cx: &mut gpui::App,
+) {
+    cx.spawn(async move |cx| {
+        while presses.next().await.is_some() {
+            cx.update(ui::timers::toggle);
         }
     })
     .detach();

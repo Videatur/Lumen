@@ -165,6 +165,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Rátaí malairte ó {} · Frankfurter (BCE)",
     connectors: &["go"],
+    percent_of: &["de"],
 
     filters: FilterText {
         hint: "Tab: {} amháin",

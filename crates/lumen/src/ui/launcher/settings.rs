@@ -12,11 +12,16 @@
 //! and numbers (← on a text goes back to the categories), Tab or Esc go
 //! back to the categories; Esc first cancels an edit. The mouse works on
 //! both sides.
+//!
+//! The last category lists every keyword of the launcher instead of options:
+//! ←→ on its first row choose the language of the words shown.
 
 use gpui::{
     AnimationExt as _, AnyElement, App, Context, Entity, Focusable as _, ScrollHandle,
     SharedString, Task, Window, div, prelude::*, px,
 };
+use lumen_core::i18n::Lang;
+use lumen_core::keywords::{self, Section};
 use lumen_core::settings::{Group, Invalid, Kind, Setting};
 use lumen_core::{Action, Config, SystemCommand, i18n};
 
@@ -30,6 +35,8 @@ const VALUE_WIDTH: f32 = 210.0;
 /// The category list, about as wide as the Windows 11 Settings' one
 /// relative to the window.
 const SIDEBAR_WIDTH: f32 = 196.0;
+/// The column of what a keyword does, left of the keywords.
+const KEYWORD_LABEL_WIDTH: f32 = 140.0;
 
 /// A line of the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +46,10 @@ pub(super) enum Row {
     Restart,
     /// Opens `config.toml` in the default editor.
     OpenFile,
+    /// The language of the keywords listed.
+    KeywordLanguage,
+    /// A feature and its keywords, by position in the catalog.
+    KeywordSection(usize),
 }
 
 /// The side of the view that has the keyboard.
@@ -66,6 +77,8 @@ pub(super) struct SettingsView {
     status: Option<Status>,
     scroll: ScrollHandle,
     save_task: Option<Task<()>>,
+    /// The language of the keywords listed (the interface one at first).
+    keyword_lang: Lang,
 }
 
 impl SettingsView {
@@ -80,17 +93,27 @@ impl SettingsView {
             status: None,
             scroll: ScrollHandle::new(),
             save_task: None,
+            keyword_lang: i18n::lang(),
         }
     }
 }
 
 /// The first option of a category, selected when it is opened.
 fn first_option(group: Group) -> Row {
+    if group == Group::Keywords {
+        return Row::KeywordLanguage;
+    }
     group.settings().next().map_or(Row::OpenFile, Row::Option)
 }
 
 /// The rows of a category, in display order.
-fn rows(group: Group, cx: &App) -> Vec<Row> {
+fn rows(group: Group, keyword_lang: Lang, cx: &App) -> Vec<Row> {
+    if group == Group::Keywords {
+        let sections = keywords::catalog(keyword_lang).len();
+        return std::iter::once(Row::KeywordLanguage)
+            .chain((0..sections).map(Row::KeywordSection))
+            .collect();
+    }
     let mut rows = Vec::with_capacity(12);
     if state::restart_needed(cx) {
         rows.push(Row::Restart);
@@ -151,7 +174,7 @@ impl Launcher {
             self.show_group(Group::ALL[next], cx);
             return;
         }
-        let rows = rows(view.group, cx);
+        let rows = rows(view.group, view.keyword_lang, cx);
         let Some(view) = &mut self.settings else {
             return;
         };
@@ -191,7 +214,7 @@ impl Launcher {
         if view.pane != pane {
             view.pane = pane;
             if pane == Pane::Options {
-                let rows = rows(view.group, cx);
+                let rows = rows(view.group, view.keyword_lang, cx);
                 if !rows.contains(&view.selected) {
                     view.selected = first_option(view.group);
                 }
@@ -249,6 +272,8 @@ impl Launcher {
                     self.start_edit(setting, window, cx);
                 }
             },
+            Row::KeywordLanguage => self.step_keyword_lang(true, cx),
+            Row::KeywordSection(_) => {}
             Row::Restart => state::restart(cx),
             Row::OpenFile => {
                 if let Some(path) = cx.global::<AppState>().config_path.clone() {
@@ -278,6 +303,7 @@ impl Launcher {
                     self.focus_pane(Pane::Options, window, cx);
                 }
             }
+            (Pane::Options, Row::KeywordLanguage) => self.step_keyword_lang(forward, cx),
             (Pane::Options, Row::Option(setting))
                 if !matches!(setting.kind(), Kind::Text | Kind::List) =>
             {
@@ -421,9 +447,53 @@ impl Launcher {
         self.activate(row, window, cx);
     }
 
+    /// The next or previous language of the keywords listed.
+    fn step_keyword_lang(&mut self, forward: bool, cx: &mut Context<'_, Self>) {
+        let Some(view) = &mut self.settings else {
+            return;
+        };
+        let len = Lang::ALL.len();
+        let current = Lang::ALL
+            .iter()
+            .position(|l| *l == view.keyword_lang)
+            .unwrap_or(0);
+        let next = if forward {
+            (current + 1) % len
+        } else {
+            (current + len - 1) % len
+        };
+        view.keyword_lang = Lang::ALL[next];
+        cx.notify();
+    }
+
     fn click_group(&mut self, group: Group, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.focus_pane(Pane::Categories, window, cx);
         self.show_group(group, cx);
+    }
+
+    /// The title bar of the settings view, which drags the window.
+    fn render_settings_header() -> impl IntoElement {
+        drag_area(div())
+            .h(px(theme::INPUT_HEIGHT))
+            .flex_none()
+            .px_5()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .text_color(theme::muted())
+                    .child("⚙"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(22.))
+                    .child(SystemCommand::LumenSettings.title()),
+            )
     }
 
     /// Header, categories beside their options, and footer, filling the
@@ -432,9 +502,14 @@ impl Launcher {
         let Some(view) = &self.settings else {
             return div().into_any_element();
         };
-        let rows = rows(view.group, cx);
+        let rows = rows(view.group, view.keyword_lang, cx);
         // Read once: the rows need `cx` mutably for their listeners.
         let config = cx.global::<AppState>().config.clone();
+        let catalog = if view.group == Group::Keywords {
+            keywords::catalog(view.keyword_lang)
+        } else {
+            Vec::new()
+        };
         let mut options: Vec<AnyElement> = Vec::with_capacity(rows.len() + 1);
         options.push(
             div()
@@ -452,7 +527,7 @@ impl Launcher {
         options.extend(
             rows.iter()
                 .enumerate()
-                .map(|(i, &row)| Self::render_row(view, &config, i, row, cx)),
+                .map(|(i, &row)| Self::render_row(view, &config, &catalog, i, row, cx)),
         );
         let categories: Vec<AnyElement> = Group::ALL
             .into_iter()
@@ -462,29 +537,7 @@ impl Launcher {
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                drag_area(div())
-                    .h(px(theme::INPUT_HEIGHT))
-                    .flex_none()
-                    .px_5()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_size(px(20.))
-                            .text_color(theme::muted())
-                            .child("⚙"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(22.))
-                            .child(SystemCommand::LumenSettings.title()),
-                    ),
-            )
+            .child(Self::render_settings_header())
             .child(div().h(px(1.)).flex_none().bg(theme::divider()))
             .child(
                 div()
@@ -520,7 +573,10 @@ impl Launcher {
                             // Keyed by the category: its options fade in
                             // when it is chosen, like new results.
                             .with_animation(
-                                SharedString::from(format!("settings:{:?}", view.group)),
+                                SharedString::from(format!(
+                                    "settings:{:?}:{:?}",
+                                    view.group, view.keyword_lang
+                                )),
                                 fade_in(),
                                 Styled::opacity,
                             ),
@@ -622,6 +678,7 @@ impl Launcher {
     fn render_row(
         view: &SettingsView,
         config: &Config,
+        catalog: &[Section],
         child: usize,
         row: Row,
         cx: &mut Context<'_, Self>,
@@ -651,6 +708,10 @@ impl Launcher {
                 None,
             ),
             Row::OpenFile => (Some("📝"), s.open_file.into(), None, None),
+            Row::KeywordLanguage => return Self::render_keyword_language(view, child, cx),
+            Row::KeywordSection(n) => {
+                return Self::render_keyword_section(view, &catalog[n], child, cx);
+            }
         };
         div()
             .id(("setting-row", child))
@@ -698,6 +759,163 @@ impl Launcher {
                     }),
             )
             .when_some(value, ParentElement::child)
+            .into_any_element()
+    }
+
+    /// Selects a row of the keyword reference when clicked.
+    fn click_keyword_row(&mut self, row: Row, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.cancel_edit(window, cx);
+        if let Some(view) = &mut self.settings {
+            view.pane = Pane::Options;
+            view.selected = row;
+        }
+        cx.notify();
+    }
+
+    /// The language of the keywords, chosen like a choice option, with the
+    /// languages Lumen understands underneath.
+    fn render_keyword_language(
+        view: &SettingsView,
+        child: usize,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let text = keywords::text();
+        let row = Row::KeywordLanguage;
+        let selected = view.selected == row && view.pane == Pane::Options;
+        let arrow = |id: &'static str, glyph: &'static str, forward: bool| {
+            div()
+                .id(id)
+                .px_2()
+                .rounded_md()
+                .text_color(theme::muted())
+                .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.click_keyword_row(row, window, cx);
+                    this.step_keyword_lang(forward, cx);
+                }))
+                .child(glyph)
+        };
+        let previous = arrow("keyword-lang-previous", "‹", false);
+        let next = arrow("keyword-lang-next", "›", true);
+        div()
+            .id(("setting-row", child))
+            .min_h(px(ROW_HEIGHT))
+            .flex_none()
+            .mx_2()
+            .px_3()
+            .py_1()
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded_md()
+            .cursor_pointer()
+            .when(selected, |d| d.bg(theme::selected()))
+            .when(!selected, |d| d.hover(|s| s.bg(theme::hover())))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.click_keyword_row(row, window, cx);
+                this.step_keyword_lang(true, cx);
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(px(14.)).truncate().child(text.language))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme::muted())
+                            .child(text.note),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(VALUE_WIDTH))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .items_center()
+                    .gap_1()
+                    .text_size(px(13.))
+                    .child(previous)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(view.keyword_lang.messages().name),
+                    )
+                    .child(next),
+            )
+            .into_any_element()
+    }
+
+    /// A feature: its name, then one line per use with its keywords.
+    fn render_keyword_section(
+        view: &SettingsView,
+        section: &Section,
+        child: usize,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let row = Row::KeywordSection(child - 1);
+        let selected = view.selected == row && view.pane == Pane::Options;
+        let entries = section.entries.iter().map(|entry| {
+            div()
+                .flex()
+                .items_start()
+                .gap_3()
+                .child(
+                    div()
+                        .w(px(KEYWORD_LABEL_WIDTH))
+                        .flex_none()
+                        .pt(px(2.))
+                        .text_size(px(12.))
+                        .text_color(theme::muted())
+                        .child(entry.label),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(entry.words.iter().map(|word| {
+                            div()
+                                .px(px(6.))
+                                .py(px(1.))
+                                .rounded_md()
+                                .bg(theme::icon_background())
+                                .text_size(px(12.))
+                                .child(SharedString::from(word.clone()))
+                        })),
+                )
+        });
+        div()
+            .id(("keyword-section", child))
+            .flex_none()
+            .mx_2()
+            .px_3()
+            .py_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .rounded_md()
+            .when(selected, |d| d.bg(theme::hover()))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.click_keyword_row(row, window, cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pb_1()
+                    .child(div().text_size(px(13.)).child(section.icon))
+                    .child(div().text_size(px(14.)).child(section.title)),
+            )
+            .children(entries)
             .into_any_element()
     }
 

@@ -35,6 +35,40 @@ pub struct Config {
     pub system_settings: SystemSettingsConfig,
     pub results: ResultsConfig,
     pub notes: NotesConfig,
+    pub timers: TimersConfig,
+}
+
+/// The timers window (see [`crate::timers`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TimersConfig {
+    /// Global shortcut that shows or hides the timers window, e.g.
+    /// `"alt+t"`; empty for none.
+    pub hotkey: String,
+    /// The window floats above the other windows.
+    pub always_on_top: bool,
+    /// The sound of alarms and ended timers: `"default"` (the Windows
+    /// sound scheme's alarm) or a sound of `C:\Windows\Media`, such as
+    /// `"Alarm03"` (see [`crate::timers::SOUNDS`]).
+    pub sound: String,
+}
+
+impl Default for TimersConfig {
+    fn default() -> Self {
+        Self {
+            hotkey: String::new(),
+            always_on_top: true,
+            sound: "default".to_owned(),
+        }
+    }
+}
+
+impl TimersConfig {
+    /// The shortcut, if one is set.
+    pub fn parsed_hotkey(&self) -> Option<Result<Hotkey>> {
+        let text = self.hotkey.trim();
+        (!text.is_empty()).then(|| text.parse())
+    }
 }
 
 /// The notes window (see [`crate::notes`]).
@@ -274,6 +308,7 @@ impl Default for Config {
             system_settings: SystemSettingsConfig::default(),
             results: ResultsConfig::default(),
             notes: NotesConfig::default(),
+            timers: TimersConfig::default(),
         }
     }
 }
@@ -345,6 +380,18 @@ impl Config {
     /// notes window was and how big.
     pub fn notes_window_path() -> Option<PathBuf> {
         dirs::data_local_dir().map(|d| d.join(APP_DIR).join("notes-window.json"))
+    }
+
+    /// `%APPDATA%\Lumen\timers.json` on Windows: the running timers,
+    /// the stopwatch and the alarms (see [`crate::timers`]).
+    pub fn timers_path() -> Option<PathBuf> {
+        dirs::config_dir().map(|d| d.join(APP_DIR).join("timers.json"))
+    }
+
+    /// `%LOCALAPPDATA%\Lumen\timers-window.json` on Windows: where the
+    /// timers window was and how big.
+    pub fn timers_window_path() -> Option<PathBuf> {
+        dirs::data_local_dir().map(|d| d.join(APP_DIR).join("timers-window.json"))
     }
 
     /// `%LOCALAPPDATA%\Lumen\usage.json` on Windows.

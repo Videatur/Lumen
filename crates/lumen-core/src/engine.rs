@@ -12,7 +12,7 @@ use crate::platform::FileHit;
 use crate::providers::{
     AppIndex, AppsProvider, CalculatorProvider, ClockProvider, CommandsProvider,
     DictionaryProvider, DirectProvider, FlightProvider, NotesProvider, Provider, SnippetsProvider,
-    SystemSettingsProvider, WeatherProvider, WikiProvider,
+    SystemSettingsProvider, TimersProvider, WeatherProvider, WikiProvider,
 };
 use crate::snippets::SnippetStore;
 use crate::system_settings::SettingsIndex;
@@ -104,9 +104,11 @@ impl Engine {
         providers.push(Box::new(CommandsProvider::new(results.commands)));
         providers.push(Box::new(SnippetsProvider::new(snippets, results.snippets)));
         providers.push(Box::new(NotesProvider::new(notes, results.notes)));
+        providers.push(Box::new(TimersProvider));
         if config.system_settings.enabled {
+            // Before snippets, notes and timers.
             providers.insert(
-                providers.len() - 2,
+                providers.len() - 3,
                 Box::new(SystemSettingsProvider::new(settings)),
             );
         }

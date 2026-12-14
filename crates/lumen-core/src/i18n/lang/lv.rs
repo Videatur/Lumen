@@ -162,6 +162,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Valūtas kursi {} · Frankfurter (ECB)",
     connectors: &[],
+    percent_of: &["no"],
 
     filters: FilterText {
         hint: "Tab: tikai {}",

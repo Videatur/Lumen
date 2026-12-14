@@ -49,6 +49,7 @@ impl ActionExecutor for ShellExecutor {
             Action::Notes(_) | Action::OpenNote(_) => {
                 Err(Error::Unsupported("the notes window is handled by the UI"))
             }
+            Action::Timers(_) => Err(Error::Unsupported("the timers are handled by the UI")),
         }
     }
 }

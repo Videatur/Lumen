@@ -161,6 +161,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Árfolyamok: {} · Frankfurter (EKB)",
     connectors: &[],
+    percent_of: &[],
 
     filters: FilterText {
         hint: "Tab: csak {}",

@@ -7,6 +7,7 @@ pub mod notes;
 pub mod position;
 mod text_input;
 pub mod theme;
+pub mod timers;
 
 use gpui::{
     App, AppContext as _, Focusable as _, WindowBackgroundAppearance, WindowBounds, WindowKind,
@@ -21,6 +22,7 @@ pub fn bind_keys(cx: &mut App) {
     code_input::bind_keys(cx);
     note_editor::bind_keys(cx);
     notes::bind_keys(cx);
+    timers::bind_keys(cx);
     launcher::bind_keys(cx);
 }
 

@@ -23,6 +23,7 @@ pub mod flight;
 pub mod hotkey;
 pub mod i18n;
 pub mod item;
+pub mod keywords;
 pub mod matcher;
 pub mod notes;
 pub mod platform;
@@ -32,6 +33,7 @@ pub mod sections;
 pub mod settings;
 pub mod snippets;
 pub mod system_settings;
+pub mod timers;
 pub mod usage;
 pub mod util;
 pub mod weather;
@@ -42,4 +44,6 @@ pub mod world_clock;
 pub use config::Config;
 pub use engine::Engine;
 pub use error::{Error, Result};
-pub use item::{Action, ItemKind, NoteCommand, SearchItem, SnippetCommand, SystemCommand};
+pub use item::{
+    Action, ItemKind, NoteCommand, SearchItem, SnippetCommand, SystemCommand, TimerCommand,
+};

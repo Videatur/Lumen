@@ -164,6 +164,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Wechselkurse vom {} · Frankfurter (EZB)",
     connectors: &["in", "nach", "zu"],
+    percent_of: &["von"],
 
     filters: FilterText {
         hint: "Tab: nur {}",

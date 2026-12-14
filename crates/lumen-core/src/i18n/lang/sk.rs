@@ -157,6 +157,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Výmenné kurzy z {} · Frankfurter (ECB)",
     connectors: &["na", "v"],
+    percent_of: &["z", "zo"],
 
     filters: FilterText {
         hint: "Tab: len {}",

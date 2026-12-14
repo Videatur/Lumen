@@ -163,6 +163,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Směnné kurzy ze dne {} · Frankfurter (ECB)",
     connectors: &["na", "v"],
+    percent_of: &["z", "ze"],
 
     filters: FilterText {
         hint: "Tab: jen {}",

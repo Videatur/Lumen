@@ -20,6 +20,7 @@
 //! | Single instance      | Named mutex (`CreateMutexW`)                                       |
 //! | Frameless window     | Subclassed `WM_NCCALCSIZE`                                         |
 //! | Floating notes       | `WS_EX_TOOLWINDOW` + `SetWindowPos(HWND_TOPMOST)`                  |
+//! | Alarm sound          | `PlaySoundW` (sound scheme alias or `%SystemRoot%\Media\*.wav`)    |
 //! | Window position      | `WM_EXITSIZEMOVE`, `EnumDisplayMonitors`, `GetDpiForMonitor`       |
 //! | Settings pages       | `AllSystemSettings_*.xml` + `SHLoadIndirectString`                 |
 //!
@@ -65,6 +66,8 @@ mod pipe;
 mod service;
 #[cfg(windows)]
 mod single_instance;
+#[cfg(windows)]
+mod sound;
 #[cfg(windows)]
 mod system_settings;
 #[cfg(windows)]
@@ -112,6 +115,8 @@ pub use service::{SERVICE_ARG, run_service};
 #[cfg(windows)]
 pub use single_instance::SingleInstance;
 #[cfg(windows)]
+pub use sound::{play_sound, stop_sound};
+#[cfg(windows)]
 pub use system_settings::{WindowsSettingsCatalog, settings_icons_font};
 #[cfg(windows)]
 pub use tray::{TrayCommand, TrayIcon};
@@ -126,6 +131,7 @@ pub use unsupported::{
     ShellExecutor, ShellFileInspector, ShellIconLoader, SingleInstance, TrayCommand, TrayIcon,
     UNINSTALL_ARG, WinHttpClient, WindowsFileIndex, WindowsSearch, WindowsSettingsCatalog,
     is_elevated, is_installed_copy, launch_installed, local_time_of, make_floating, message,
-    monitors, on_window_moved, remove_window_frame, run_index_helper, run_install, run_service,
-    run_uninstall, set_always_on_top, set_launch_at_startup, settings_icons_font, setup_action,
+    monitors, on_window_moved, play_sound, remove_window_frame, run_index_helper, run_install,
+    run_service, run_uninstall, set_always_on_top, set_launch_at_startup, settings_icons_font,
+    setup_action, stop_sound,
 };

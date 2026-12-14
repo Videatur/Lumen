@@ -963,6 +963,11 @@ impl Launcher {
                 cx.defer(move |cx| super::notes::open(target, cx));
                 return;
             }
+            Action::Timers(command) => {
+                window.remove_window();
+                cx.defer(move |cx| super::timers::run(command, cx));
+                return;
+            }
             Action::OpenNote(id) => {
                 window.remove_window();
                 cx.defer(move |cx| super::notes::open(super::notes::Target::Note(id), cx));
@@ -2152,6 +2157,13 @@ fn glyph_for(item: &SearchItem) -> SharedString {
         ItemKind::Weather => "🌤️".into(),
         ItemKind::Flight => "✈️".into(),
         ItemKind::Clock => "🕐".into(),
+        ItemKind::Timer => match &item.action {
+            Action::Timers(
+                lumen_core::TimerCommand::SetAlarm { .. }
+                | lumen_core::TimerCommand::Open(lumen_core::timers::Tab::Alarm),
+            ) => "⏰".into(),
+            _ => "⏱️".into(),
+        },
         ItemKind::Knowledge => "📖".into(),
         ItemKind::Definition => "📘".into(),
         ItemKind::Application => item.title.chars().next().map_or_else(

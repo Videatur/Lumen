@@ -171,6 +171,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Exchange rates of {} · Frankfurter (ECB)",
     connectors: &["to", "in", "into", "as"],
+    percent_of: &["of"],
 
     filters: FilterText {
         hint: "Tab: only {}",

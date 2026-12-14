@@ -176,6 +176,8 @@ pub struct Messages {
     pub rates_note: &'static str,
     /// Words separating a quantity from its target ("in", "a").
     pub connectors: &'static [&'static str],
+    /// Words after a percentage that apply it to a number ("20% di 80").
+    pub percent_of: &'static [&'static str],
 
     /// File-type tags of the search bar.
     pub filters: FilterText,

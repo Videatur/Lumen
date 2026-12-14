@@ -13,6 +13,8 @@ pub enum ItemKind {
     /// A flight's status.
     Flight,
     Clock,
+    /// A timer, the stopwatch or an alarm (see [`crate::timers`]).
+    Timer,
     /// A Wikipedia article.
     Knowledge,
     /// A word's definitions (Wiktionary).
@@ -40,6 +42,7 @@ impl ItemKind {
             Self::Weather => m.section_weather,
             Self::Flight => crate::flight::text().section,
             Self::Clock => crate::world_clock::text().section,
+            Self::Timer => crate::timers::text().section,
             Self::Knowledge => crate::wiki::text().section,
             Self::Definition => crate::dictionary::text().heading,
             Self::Application => m.section_applications,
@@ -200,6 +203,17 @@ impl NoteCommand {
     }
 }
 
+/// The entries of the timers window (see [`crate::timers`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TimerCommand {
+    /// Opens the window on a page.
+    Open(crate::timers::Tab),
+    /// Starts a timer (the window appears when it ends).
+    StartTimer { duration_ms: i64, label: String },
+    /// Sets an alarm (the window appears when it rings).
+    SetAlarm { hour: u8, minute: u8, label: String },
+}
+
 /// What happens when a result is activated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -224,6 +238,9 @@ pub enum Action {
     Notes(NoteCommand),
     /// Open a note, by id, in the notes window (handled by the UI).
     OpenNote(String),
+    /// Open the timers window, start a timer or set an alarm (handled by
+    /// the UI).
+    Timers(TimerCommand),
 }
 
 /// A single row in the result list.
@@ -275,11 +292,12 @@ impl SearchItem {
             | Action::System(SystemCommand::LumenSettings)
             | Action::Snippets(_)
             | Action::Notes(_)
-            | Action::OpenNote(_) => m.action_open,
+            | Action::OpenNote(_)
+            | Action::Timers(TimerCommand::Open(_)) => m.action_open,
             Action::RevealPath(_) => m.action_reveal,
             Action::OpenUrl(_) => m.action_open_in_browser,
             Action::CopyToClipboard(_) => m.action_copy,
-            Action::System(_) => m.action_run,
+            Action::System(_) | Action::Timers(_) => m.action_run,
         }
     }
 }

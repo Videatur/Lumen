@@ -163,6 +163,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Συναλλαγματικές ισοτιμίες της {} · Frankfurter (ΕΚΤ)",
     connectors: &["σε"],
+    percent_of: &["του", "της", "των"],
 
     filters: FilterText {
         hint: "Tab: μόνο {}",

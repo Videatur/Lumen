@@ -157,6 +157,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Menjalni tečaji z dne {} · Frankfurter (ECB)",
     connectors: &["v"],
+    percent_of: &["od"],
 
     filters: FilterText {
         hint: "Tab: samo {}",

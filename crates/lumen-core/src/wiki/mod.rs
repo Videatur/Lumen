@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 pub use facts::Fact;
 pub use query::parse_query;
-pub use text::{WikiText, text};
+pub use text::{WikiText, of, text};
 
 use crate::i18n::{self, Lang};
 use crate::platform::HttpClient;

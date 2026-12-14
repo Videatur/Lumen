@@ -96,7 +96,7 @@ impl Converter {
             Some((symbol, code)) => (Some(*code), text[symbol.len()..].trim_start()),
             None => (None, text),
         };
-        let (amount, rest) = split_number(text)?;
+        let (amount, rest) = split_amount(text)?;
         let rest = rest.trim();
         if let Some(code) = symbol {
             let rates = rates.as_deref()?;
@@ -135,11 +135,14 @@ impl Converter {
     ) -> Option<Conversion> {
         let token = normalize_unit(source);
         if let Some(unit) = units::lookup(&token, target.is_some()) {
-            let target = match target {
-                Some(t) => Some(units::lookup(&normalize_unit(t), true)?),
-                None => None,
+            let Some(target) = target else {
+                return convert_unit(amount, unit, None);
             };
-            return convert_unit(amount, unit, target);
+            let target_token = normalize_unit(target);
+            let to = units::lookup_beside(&target_token, unit, true)?;
+            // "Degrees" next to an angle unit is an angle, not a temperature.
+            let unit = units::lookup_beside(&token, to, true).unwrap_or(unit);
+            return convert_unit(amount, unit, Some(to));
         }
         let rates = rates?;
         let code = currency::lookup(source, &token, rates)?;
@@ -237,6 +240,28 @@ fn strip_connector(text: &str) -> Option<&str> {
 pub(crate) fn normalize_unit(text: &str) -> String {
     let text = text.to_lowercase().replace('²', "2").replace('³', "3");
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A leading number, optionally times π (`π rad`, `2pi rad`, `0,5 π rad`).
+fn split_amount(text: &str) -> Option<(f64, &str)> {
+    let (number, rest) = match split_number(text) {
+        Some((number, rest)) => (Some(number), rest),
+        None => (None, text),
+    };
+    let after_pi = rest.trim_start();
+    let after_pi = after_pi
+        .strip_prefix('π')
+        .or_else(|| {
+            after_pi
+                .strip_prefix("pi")
+                .or_else(|| after_pi.strip_prefix("PI"))
+        })
+        .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace));
+    match (number, after_pi) {
+        (number, Some(r)) => Some((number.unwrap_or(1.0) * std::f64::consts::PI, r)),
+        (Some(number), None) => Some((number, rest)),
+        (None, None) => None,
+    }
 }
 
 /// Splits a leading number (`7`, `-3,5`, `1.234,5`, `.5`) from the rest.
@@ -437,6 +462,44 @@ mod tests {
         let offline = Converter::new(&ConverterConfig::default(), RatesStore::default());
         assert_eq!(offline.convert("7 usd"), None);
         assert!(offline.convert("7 km").is_some());
+    }
+
+    #[test]
+    fn angles() {
+        let _it = scoped(Lang::It);
+        for (text, expected) in [
+            ("90 gradi in radianti", "1,57 radianti"),
+            ("90° in rad", "1,57 radianti"),
+            ("45 gradi in rad", "0,7854 radianti"),
+            ("1 radiante in gradi", "57,3 gradi"),
+            ("π rad in gradi", "180 gradi"),
+            ("2pi rad in gradi", "360 gradi"),
+            ("0,5 π rad", "90 gradi"),
+            ("90 gradi in giri", "0,25 giri"),
+            ("100 gon in gradi", "90 gradi"),
+            ("1 grado in arcmin", "60 primi d'arco"),
+            ("90 degrees to radians", "1,57 radianti"),
+        ] {
+            assert_eq!(result(text).as_deref(), Some(expected), "{text}");
+        }
+        // Alone, "gradi" is still a temperature.
+        assert_eq!(result("20 gradi").as_deref(), Some("68 gradi Fahrenheit"));
+        assert_eq!(result("pi"), None);
+    }
+
+    #[test]
+    fn angles_in_other_languages() {
+        for (lang, text, expected) in [
+            (Lang::De, "90 grad in radiant", "1,57 Radiant"),
+            (Lang::Fr, "90 degrés en radians", "1,57 radian"),
+            (Lang::Es, "180 grados en radianes", "3,14 radianes"),
+            (Lang::Pl, "90 stopni na radiany", "1,57 rad"),
+            (Lang::Bg, "90 градуса в радиана", "1,57 rad"),
+            (Lang::El, "90 βαθμούς σε ακτίνια", "1,57 rad"),
+        ] {
+            let _guard = scoped(lang);
+            assert_eq!(result(text).as_deref(), Some(expected), "{lang:?} {text}");
+        }
     }
 
     #[test]

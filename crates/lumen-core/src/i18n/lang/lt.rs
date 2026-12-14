@@ -156,6 +156,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Valiutų kursai {} · Frankfurter (ECB)",
     connectors: &["į"],
+    percent_of: &["iš"],
 
     filters: FilterText {
         hint: "Tab: tik {}",

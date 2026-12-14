@@ -156,6 +156,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Växelkurser från {} · Frankfurter (ECB)",
     connectors: &["till", "i"],
+    percent_of: &["av"],
 
     filters: FilterText {
         hint: "Tab: bara {}",

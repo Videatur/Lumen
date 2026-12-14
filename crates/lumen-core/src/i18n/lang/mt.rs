@@ -166,6 +166,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Rati tal-kambju tal-{} · Frankfurter (BĊE)",
     connectors: &["għal", "ghal"],
+    percent_of: &["ta'", "ta"],
 
     filters: FilterText {
         hint: "Tab: {} biss",

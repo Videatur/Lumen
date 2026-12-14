@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 pub use api::article_url;
 pub use parse::{Entry, RichText, Sense};
 pub use query::parse_query;
-pub use text::{DictionaryText, text};
+pub use text::{DictionaryText, of, text};
 
 use crate::Error;
 use crate::i18n::{self, Lang};

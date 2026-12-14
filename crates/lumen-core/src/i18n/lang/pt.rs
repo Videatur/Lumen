@@ -167,6 +167,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Taxas de câmbio de {} · Frankfurter (BCE)",
     connectors: &["em", "para"],
+    percent_of: &["de", "do", "da"],
 
     filters: FilterText {
         hint: "Tab: só {}",

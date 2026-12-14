@@ -167,6 +167,7 @@ pub(in crate::i18n) const MESSAGES: Messages = Messages {
 
     rates_note: "Cursuri de schimb din {} · Frankfurter (BCE)",
     connectors: &["în", "in"],
+    percent_of: &["din"],
 
     filters: FilterText {
         hint: "Tab: doar {}",

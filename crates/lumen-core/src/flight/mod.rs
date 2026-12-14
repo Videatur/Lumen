@@ -31,7 +31,7 @@ use jiff::civil::DateTime;
 
 pub use code::{Airline, FlightCode, parse_query};
 pub use geo::LatLon;
-pub use text::{FlightText, text};
+pub use text::{FlightText, of, text};
 
 use crate::config::FlightsConfig;
 use crate::error::{Error, Result};

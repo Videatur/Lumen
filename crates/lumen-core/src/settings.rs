@@ -22,11 +22,15 @@ pub enum Group {
     Weather,
     /// The notes window.
     Notes,
+    /// The timers window.
+    Timers,
+    /// No options: the reference of every keyword of the launcher.
+    Keywords,
 }
 
 impl Group {
     /// In the order of the view's category list (that of [`Setting::ALL`]).
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Results,
         Self::Exclusions,
@@ -34,6 +38,8 @@ impl Group {
         Self::Files,
         Self::Converter,
         Self::Notes,
+        Self::Timers,
+        Self::Keywords,
     ];
 
     /// The glyph beside the title in the category list.
@@ -46,6 +52,8 @@ impl Group {
             Self::Files => "📁",
             Self::Converter => "🔄",
             Self::Notes => "📝",
+            Self::Timers => "⏱️",
+            Self::Keywords => "🔤",
         }
     }
 
@@ -65,6 +73,8 @@ impl Group {
             Self::Converter => s.group_converter,
             Self::Weather => s.group_weather,
             Self::Notes => crate::notes::text().section,
+            Self::Timers => crate::timers::text().section,
+            Self::Keywords => crate::keywords::text().section,
         }
     }
 }
@@ -154,6 +164,9 @@ pub enum Setting {
     WeatherCity,
     NotesHotkey,
     NotesAlwaysOnTop,
+    TimersHotkey,
+    TimersAlwaysOnTop,
+    TimersSound,
 }
 
 /// Separator of [`Kind::List`] values, as shown and as typed.
@@ -161,7 +174,7 @@ pub const LIST_SEPARATOR: &str = "; ";
 
 impl Setting {
     /// In the order of the view, grouped.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 46] = [
         Self::Language,
         Self::Hotkey,
         Self::HideOnBlur,
@@ -206,6 +219,9 @@ impl Setting {
         Self::Currencies,
         Self::NotesHotkey,
         Self::NotesAlwaysOnTop,
+        Self::TimersHotkey,
+        Self::TimersAlwaysOnTop,
+        Self::TimersSound,
     ];
 
     /// The key in `config.toml`.
@@ -254,6 +270,9 @@ impl Setting {
             Self::WeatherCity => "weather.city",
             Self::NotesHotkey => "notes.hotkey",
             Self::NotesAlwaysOnTop => "notes.always_on_top",
+            Self::TimersHotkey => "timers.hotkey",
+            Self::TimersAlwaysOnTop => "timers.always_on_top",
+            Self::TimersSound => "timers.sound",
         }
     }
 
@@ -300,6 +319,7 @@ impl Setting {
             Self::CurrencyRates | Self::Currency | Self::Currencies => Group::Converter,
             Self::WeatherCity => Group::Weather,
             Self::NotesHotkey | Self::NotesAlwaysOnTop => Group::Notes,
+            Self::TimersHotkey | Self::TimersAlwaysOnTop | Self::TimersSound => Group::Timers,
         }
     }
 
@@ -323,6 +343,7 @@ impl Setting {
             | Self::ShowSnippets
             | Self::ShowNotes
             | Self::NotesAlwaysOnTop
+            | Self::TimersAlwaysOnTop
             | Self::ShowFolders
             | Self::ShowDocuments
             | Self::ShowPdf
@@ -335,8 +356,12 @@ impl Setting {
             | Self::ExcludeSystemFolders
             | Self::ExcludeProgramFiles
             | Self::ExcludeDevFolders => Kind::Toggle,
-            Self::Language | Self::FilesMode => Kind::Choice,
-            Self::Hotkey | Self::NotesHotkey | Self::Currency | Self::WeatherCity => Kind::Text,
+            Self::Language | Self::FilesMode | Self::TimersSound => Kind::Choice,
+            Self::Hotkey
+            | Self::NotesHotkey
+            | Self::TimersHotkey
+            | Self::Currency
+            | Self::WeatherCity => Kind::Text,
             Self::FilesScopes | Self::FilesExclude | Self::Currencies => Kind::List,
             Self::MaxResultsPerSection => Kind::Number {
                 min: 1,
@@ -437,7 +462,9 @@ impl Setting {
             Self::WeatherEnabled => i18n::t().section_weather,
             Self::WeatherCity => s.weather_city,
             Self::NotesHotkey => crate::notes::text().hotkey,
-            Self::NotesAlwaysOnTop => crate::notes::text().always_on_top,
+            Self::NotesAlwaysOnTop | Self::TimersAlwaysOnTop => crate::notes::text().always_on_top,
+            Self::TimersHotkey => crate::timers::text().hotkey,
+            Self::TimersSound => crate::timers::text().sound,
         }
     }
 
@@ -462,6 +489,7 @@ impl Setting {
             Self::ShowSnippets => config.results.snippets,
             Self::ShowNotes => config.results.notes,
             Self::NotesAlwaysOnTop => config.notes.always_on_top,
+            Self::TimersAlwaysOnTop => config.timers.always_on_top,
             Self::ShowFolders => config.results.folders,
             Self::ShowDocuments => config.results.documents,
             Self::ShowPdf => config.results.pdf,
@@ -497,6 +525,7 @@ impl Setting {
             Self::ShowSnippets => &mut config.results.snippets,
             Self::ShowNotes => &mut config.results.notes,
             Self::NotesAlwaysOnTop => &mut config.notes.always_on_top,
+            Self::TimersAlwaysOnTop => &mut config.timers.always_on_top,
             Self::ShowFolders => &mut config.results.folders,
             Self::ShowDocuments => &mut config.results.documents,
             Self::ShowPdf => &mut config.results.pdf,
@@ -558,6 +587,7 @@ impl Setting {
             }
             .to_owned(),
             Self::FilesScopes if config.file_search.scopes.is_empty() => s.all_drives.to_owned(),
+            Self::TimersSound => sound_name(&config.timers.sound).to_owned(),
             _ => {
                 let text = self.edit_text(config);
                 if text.trim().is_empty() {
@@ -577,6 +607,7 @@ impl Setting {
         match self {
             Self::Hotkey => config.hotkey.clone(),
             Self::NotesHotkey => config.notes.hotkey.clone(),
+            Self::TimersHotkey => config.timers.hotkey.clone(),
             Self::Currency => config.converter.currency.clone(),
             Self::WeatherCity => config.weather.city.clone(),
             Self::FilesScopes => config
@@ -628,6 +659,15 @@ impl Setting {
                         let next = cycle(current, codes.len(), forward);
                         codes[next].clone_into(&mut config.language);
                     }
+                    Self::TimersSound => {
+                        let sounds = crate::timers::SOUNDS;
+                        let current = sounds
+                            .iter()
+                            .position(|s| s.eq_ignore_ascii_case(&config.timers.sound))
+                            .unwrap_or(0);
+                        sounds[cycle(current, sounds.len(), forward)]
+                            .clone_into(&mut config.timers.sound);
+                    }
                     Self::FilesMode => {
                         config.file_search.mode = match config.file_search.mode {
                             IndexMode::Auto => IndexMode::Walk,
@@ -666,6 +706,13 @@ impl Setting {
                 }
                 config.notes.hotkey = text.to_ascii_lowercase();
             }
+            Self::TimersHotkey => {
+                // Empty: no shortcut.
+                if !text.is_empty() {
+                    text.parse::<Hotkey>().map_err(|_| Invalid::Hotkey)?;
+                }
+                config.timers.hotkey = text.to_ascii_lowercase();
+            }
             Self::Currency => config.converter.currency = currency_code(text)?,
             Self::Currencies => {
                 let mut codes = Vec::new();
@@ -685,6 +732,15 @@ impl Setting {
             _ => {}
         }
         Ok(())
+    }
+}
+
+/// The name of a sound of [`crate::timers::SOUNDS`] as shown.
+fn sound_name(sound: &str) -> &str {
+    if sound.eq_ignore_ascii_case("default") || sound.trim().is_empty() {
+        crate::timers::text().sound_default
+    } else {
+        sound
     }
 }
 
@@ -745,9 +801,12 @@ mod tests {
                 seen.push(group);
             }
         }
-        // The category list shows every group once, in that order.
-        assert_eq!(seen, Group::ALL);
-        assert!(Group::ALL.iter().all(|g| g.settings().next().is_some()));
+        // The category list shows every group once, in that order, and
+        // ends with the keyword reference, which has no options.
+        let (keywords, options) = Group::ALL.split_last().unwrap();
+        assert_eq!(seen, options);
+        assert!(options.iter().all(|g| g.settings().next().is_some()));
+        assert_eq!(keywords.settings().count(), 0);
     }
 
     /// Every result category and exclusion is a switch that edits its own
