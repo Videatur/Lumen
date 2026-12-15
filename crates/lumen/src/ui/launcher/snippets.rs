@@ -1,53 +1,36 @@
-//! The snippet views, shown inside the launcher window like the settings:
-//! the form that creates or edits a snippet (a name and the code below it)
-//! and the list that manages them (edit, delete).
+//! The form that creates or edits a snippet (a name and the code below
+//! it), shown inside the launcher window like the settings. The snippets
+//! themselves are listed by [`super::library`].
 //!
-//! Form keys: Enter, Tab or ↓ go from the name to the code, Shift+Tab
-//! back to the name, Ctrl+Enter saves, Esc cancels. List keys: ↑↓ move,
-//! Enter edits, Del deletes (pressed twice), Esc goes back to the search.
+//! Keys: Enter, Tab or ↓ go from the name to the code, Shift+Tab back to
+//! the name, Ctrl+Enter saves, Esc cancels.
 
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Focusable as _, MouseButton, ScrollHandle,
-    SharedString, Task, Window, div, prelude::*, px,
+    AnyElement, Context, Entity, FocusHandle, Focusable as _, MouseButton, SharedString, Task,
+    Window, div, prelude::*, px,
 };
 use lumen_core::snippets::{Invalid, Snippet};
-use lumen_core::{Action, SearchItem, SnippetCommand, i18n};
+use lumen_core::{SnippetCommand, i18n};
 
 use super::Launcher;
+use super::library::Library;
 use crate::state::{self, AppState};
 use crate::ui::code_input::CodeInput;
 use crate::ui::text_input::TextInput;
 use crate::ui::theme;
 
-const ROW_HEIGHT: f32 = 52.0;
-/// Lines of code shown in the preview next to the results.
-const PREVIEW_LINES: usize = 18;
-
-pub(super) enum SnippetView {
-    Editor(Editor),
-    Manager(Manager),
-}
-
-pub(super) struct Editor {
+/// The snippet form, shown instead of the results while open.
+pub(super) struct SnippetView {
     /// The name of the snippet being edited; `None` while creating one.
     original: Option<String>,
     name: Entity<TextInput>,
     code: Entity<CodeInput>,
     error: Option<&'static str>,
-    /// Opened from the list, where Esc and saving go back to.
-    from_manager: bool,
+    /// Opened from the list of snippets, where Esc and saving go back to.
+    from_list: bool,
 }
 
-pub(super) struct Manager {
-    /// 0 is "Create a snippet", then the snippets in order.
-    selected: usize,
-    /// A snippet waiting for a second Del.
-    pending_delete: Option<String>,
-    status: Option<(String, bool)>,
-    scroll: ScrollHandle,
-}
-
-/// The background save of `snippets.json`, and what to say when it ends.
+/// The background save of `snippets.json`.
 pub(super) struct PendingSave {
     _task: Task<()>,
 }
@@ -55,20 +38,6 @@ pub(super) struct PendingSave {
 impl Launcher {
     pub(super) fn is_in_snippets(&self) -> bool {
         self.snippets.is_some()
-    }
-
-    fn editor(&self) -> Option<&Editor> {
-        match &self.snippets {
-            Some(SnippetView::Editor(editor)) => Some(editor),
-            _ => None,
-        }
-    }
-
-    fn manager_mut(&mut self) -> Option<&mut Manager> {
-        match &mut self.snippets {
-            Some(SnippetView::Manager(manager)) => Some(manager),
-            _ => None,
-        }
     }
 
     /// From the search results.
@@ -80,14 +49,14 @@ impl Launcher {
     ) {
         match command {
             SnippetCommand::Create => self.open_snippet_editor(None, false, window, cx),
-            SnippetCommand::Manage => self.open_snippet_manager(None, window, cx),
+            SnippetCommand::Manage => self.open_library(Library::Snippets, None, window, cx),
         }
     }
 
-    fn open_snippet_editor(
+    pub(super) fn open_snippet_editor(
         &mut self,
         snippet: Option<Snippet>,
-        from_manager: bool,
+        from_list: bool,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -107,36 +76,32 @@ impl Launcher {
             input
         });
         window.focus(&name.focus_handle(cx), cx);
-        self.snippets = Some(SnippetView::Editor(Editor {
+        self.snippets = Some(SnippetView {
             original: snippet.map(|s| s.name),
             name,
             code,
             error: None,
-            from_manager,
-        }));
+            from_list,
+        });
         cx.notify();
     }
 
-    fn open_snippet_manager(
+    /// Back to the list of snippets, on `select` (a snippet's name).
+    fn back_to_list(
         &mut self,
         select: Option<&str>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let snippets = cx.global::<AppState>().snippets.store.snapshot();
-        let selected = select
-            .and_then(|name| snippets.iter().position(|s| s.name == name))
-            .map_or(0, |i| i + 1);
-        let manager = Manager {
-            selected,
-            pending_delete: None,
-            status: None,
-            scroll: ScrollHandle::new(),
-        };
-        manager.scroll.scroll_to_item(selected);
-        self.snippets = Some(SnippetView::Manager(manager));
-        window.focus(&self.settings_focus, cx);
-        cx.notify();
+        let select = select.map(|name| {
+            Snippet {
+                name: name.to_owned(),
+                code: String::new(),
+            }
+            .id()
+        });
+        self.snippets = None;
+        self.open_library(Library::Snippets, select, window, cx);
     }
 
     /// Back to the search, which finds the snippets as they are now.
@@ -147,7 +112,7 @@ impl Launcher {
     }
 
     fn focus_field(&self, code: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(editor) = self.editor() else {
+        let Some(editor) = &self.snippets else {
             return;
         };
         let handle: FocusHandle = if code {
@@ -159,76 +124,42 @@ impl Launcher {
         cx.notify();
     }
 
-    /// ↓, Tab (outside the code): next field or next snippet.
+    /// ↓, Tab (outside the code): to the code.
     pub(super) fn snippets_next(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.editor().is_some() {
-            self.focus_field(true, window, cx);
-        } else {
-            self.manager_move(true, cx);
-        }
+        self.focus_field(true, window, cx);
     }
 
-    /// ↑, Shift+Tab: previous field or previous snippet.
+    /// ↑, Shift+Tab: to the name.
     pub(super) fn snippets_previous(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.editor().is_some() {
-            self.focus_field(false, window, cx);
-        } else {
-            self.manager_move(false, cx);
-        }
+        self.focus_field(false, window, cx);
     }
 
-    fn manager_move(&mut self, forward: bool, cx: &mut Context<'_, Self>) {
-        let rows = cx.global::<AppState>().snippets.store.len() + 1;
-        let Some(manager) = self.manager_mut() else {
-            return;
-        };
-        manager.selected = if forward {
-            (manager.selected + 1) % rows
-        } else {
-            (manager.selected + rows - 1) % rows
-        };
-        manager.pending_delete = None;
-        manager.scroll.scroll_to_item(manager.selected);
-        cx.notify();
-    }
-
-    /// Enter: from the name to the code; in the list, opens the row.
+    /// Enter: from the name to the code.
     pub(super) fn snippets_confirm(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.editor().is_some() {
-            self.focus_field(true, window, cx);
-            return;
-        }
-        let Some(selected) = self.manager_mut().map(|m| m.selected) else {
-            return;
-        };
-        self.manager_open(selected, window, cx);
+        self.focus_field(true, window, cx);
     }
 
-    /// Ctrl+Enter: saves the form; in the list, like Enter.
+    /// Ctrl+Enter: saves the form.
     pub(super) fn snippets_save(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(editor) = self.editor() else {
-            self.snippets_confirm(window, cx);
+        let Some(editor) = &self.snippets else {
             return;
         };
         let name = editor.name.read(cx).text().to_owned();
         let code = editor.code.read(cx).text().to_owned();
         let original = editor.original.clone();
-        let from_manager = editor.from_manager;
+        let from_list = editor.from_list;
         let store = cx.global::<AppState>().snippets.store.clone();
         match store.upsert(original.as_deref(), &name, &code) {
             Err(invalid) => {
-                if let Some(SnippetView::Editor(editor)) = &mut self.snippets {
+                if let Some(editor) = &mut self.snippets {
                     editor.error = Some(invalid.message());
                 }
                 self.focus_field(invalid == Invalid::EmptyCode, window, cx);
             }
             Ok(snippet) => {
-                self.persist_snippets(i18n::t().snippets.saved.to_owned(), cx);
-                if from_manager {
-                    self.open_snippet_manager(Some(&snippet.name), window, cx);
-                    if let Some(manager) = self.manager_mut() {
-                        manager.status = Some((i18n::t().snippets.saved.to_owned(), false));
-                    }
+                self.persist_snippets(cx);
+                if from_list {
+                    self.back_to_list(Some(&snippet.name), window, cx);
                 } else {
                     // Show it found, ready to be copied with Enter.
                     self.close_snippets(window, cx);
@@ -239,88 +170,24 @@ impl Launcher {
         }
     }
 
-    /// Esc: the form goes back where it came from, the list to the search.
+    /// Esc: the form goes back where it came from.
     pub(super) fn snippets_dismiss(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         match &self.snippets {
-            Some(SnippetView::Editor(editor)) if editor.from_manager => {
+            Some(editor) if editor.from_list => {
                 let original = editor.original.clone();
-                self.open_snippet_manager(original.as_deref(), window, cx);
+                self.back_to_list(original.as_deref(), window, cx);
             }
             _ => self.close_snippets(window, cx),
         }
     }
 
-    /// Del in the list: the first press asks, the second deletes.
-    pub(super) fn snippets_delete(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(selected) = self.manager_mut().map(|m| m.selected) else {
-            return;
-        };
-        self.manager_delete(selected, cx);
-    }
-
-    fn manager_open(&mut self, row: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if row == 0 {
-            self.open_snippet_editor(None, true, window, cx);
-            return;
-        }
-        let snippet = cx
-            .global::<AppState>()
-            .snippets
-            .store
-            .snapshot()
-            .get(row - 1)
-            .cloned();
-        if let Some(snippet) = snippet {
-            self.open_snippet_editor(Some(snippet), true, window, cx);
-        }
-    }
-
-    fn manager_delete(&mut self, row: usize, cx: &mut Context<'_, Self>) {
-        let store = cx.global::<AppState>().snippets.store.clone();
-        let Some(snippet) = row
-            .checked_sub(1)
-            .and_then(|i| store.snapshot().get(i).cloned())
-        else {
-            return;
-        };
-        let Some(manager) = self.manager_mut() else {
-            return;
-        };
-        manager.selected = row;
-        if manager.pending_delete.as_deref() != Some(snippet.name.as_str()) {
-            manager.pending_delete = Some(snippet.name);
-            manager.status = None;
-            cx.notify();
-            return;
-        }
-        store.remove(&snippet.name);
-        let message = i18n::fill(i18n::t().snippets.deleted, &snippet.name);
-        let rows = store.len() + 1;
-        if let Some(manager) = self.manager_mut() {
-            manager.pending_delete = None;
-            manager.selected = manager.selected.min(rows - 1);
-            manager.status = Some((message.clone(), false));
-        }
-        self.persist_snippets(message, cx);
-        cx.notify();
-    }
-
-    /// Saves `snippets.json` in the background; the list shows `done`, or
-    /// the error.
-    fn persist_snippets(&mut self, done: String, cx: &mut Context<'_, Self>) {
+    /// Saves `snippets.json` in the background; a failure is logged (by
+    /// [`state::save_snippets`]).
+    pub(super) fn persist_snippets(&mut self, cx: &mut Context<'_, Self>) {
         let save = state::save_snippets(cx);
         let task = cx.spawn(async move |this, cx| {
-            let result = save.await;
-            let _ = this.update(cx, |this, cx| {
-                this.snippet_save = None;
-                if let Some(manager) = this.manager_mut() {
-                    manager.status = Some(match result {
-                        Ok(()) => (done, false),
-                        Err(err) => (i18n::fill(i18n::t().settings.save_failed, err), true),
-                    });
-                    cx.notify();
-                }
-            });
+            let _ = save.await;
+            let _ = this.update(cx, |this, _| this.snippet_save = None);
         });
         self.snippet_save = Some(PendingSave { _task: task });
     }
@@ -331,36 +198,15 @@ impl Launcher {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let s = &i18n::t().snippets;
-        let (glyph, title, body, footer, status): (
-            &str,
-            SharedString,
-            AnyElement,
-            &str,
-            Option<(String, bool)>,
-        ) = match &self.snippets {
-            Some(SnippetView::Editor(editor)) => {
-                let title = if editor.original.is_some() {
-                    s.edit_title
-                } else {
-                    s.create.title
-                };
-                (
-                    "📋",
-                    title.into(),
-                    Self::render_editor(editor, window, cx),
-                    s.editor_footer,
-                    None,
-                )
-            }
-            Some(SnippetView::Manager(manager)) => (
-                "🗂",
-                s.manage.title.into(),
-                Self::render_manager(manager, cx),
-                s.manage_footer,
-                manager.status.clone(),
-            ),
-            None => return div().into_any_element(),
+        let Some(editor) = &self.snippets else {
+            return div().into_any_element();
         };
+        let title: SharedString = if editor.original.is_some() {
+            s.edit_title
+        } else {
+            s.create.title
+        }
+        .into();
         div()
             .size_full()
             .flex()
@@ -373,7 +219,7 @@ impl Launcher {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().text_size(px(20.)).child(glyph))
+                    .child(div().text_size(px(20.)).child("📋"))
                     .child(
                         div()
                             .flex_1()
@@ -384,7 +230,14 @@ impl Launcher {
                     ),
             )
             .child(div().h(px(1.)).flex_none().bg(theme::divider()))
-            .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(Self::render_editor(editor, window, cx)),
+            )
             .child(
                 div()
                     .h(px(theme::FOOTER_HEIGHT))
@@ -392,27 +245,20 @@ impl Launcher {
                     .px_5()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap_4()
                     .border_t_1()
                     .border_color(theme::divider())
                     .text_size(px(11.))
                     .text_color(theme::muted())
-                    .child(div().flex_none().child(footer))
-                    .when_some(status, |d, (text, failed)| {
-                        d.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .when(failed, |d| d.text_color(theme::warning()))
-                                .child(text),
-                        )
-                    }),
+                    .child(s.editor_footer),
             )
             .into_any_element()
     }
 
-    fn render_editor(editor: &Editor, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
+    fn render_editor(
+        editor: &SnippetView,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
         let s = &i18n::t().snippets;
         let name_focused = editor.name.focus_handle(cx).is_focused(window);
         let code_focused = editor.code.focus_handle(cx).is_focused(window);
@@ -488,445 +334,4 @@ impl Launcher {
             })
             .into_any_element()
     }
-
-    fn render_manager(manager: &Manager, cx: &mut Context<'_, Self>) -> AnyElement {
-        let s = &i18n::t().snippets;
-        let snippets = cx.global::<AppState>().snippets.store.snapshot();
-        let mut rows: Vec<AnyElement> = Vec::with_capacity(snippets.len() + 2);
-        rows.push(Self::render_manager_row(
-            manager,
-            0,
-            "＋",
-            s.create.title.into(),
-            s.create_subtitle.into(),
-            false,
-            cx,
-        ));
-        for (i, snippet) in snippets.iter().enumerate() {
-            rows.push(Self::render_manager_row(
-                manager,
-                i + 1,
-                "📋",
-                snippet.name.clone().into(),
-                snippet.first_line().to_owned().into(),
-                true,
-                cx,
-            ));
-        }
-        if snippets.is_empty() {
-            rows.push(
-                div()
-                    .px_5()
-                    .py_4()
-                    .text_size(px(12.))
-                    .text_color(theme::muted())
-                    .child(s.empty)
-                    .into_any_element(),
-            );
-        }
-        div()
-            .id("snippets")
-            .size_full()
-            .py(px(theme::LIST_PADDING))
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&manager.scroll)
-            .children(rows)
-            .into_any_element()
-    }
-
-    fn render_manager_row(
-        manager: &Manager,
-        row: usize,
-        glyph: &'static str,
-        title: SharedString,
-        detail: SharedString,
-        deletable: bool,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let s = &i18n::t().snippets;
-        let selected = manager.selected == row;
-        let confirming = selected && manager.pending_delete.as_deref() == Some(title.as_ref());
-        div()
-            .id(("snippet-row", row))
-            .h(px(ROW_HEIGHT))
-            .flex_none()
-            .mx_2()
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_3()
-            .rounded_md()
-            .cursor_pointer()
-            .when(selected, |d| d.bg(theme::selected()))
-            .when(!selected, |d| d.hover(|s| s.bg(theme::hover())))
-            .on_click(cx.listener(move |this, _, window, cx| this.manager_open(row, window, cx)))
-            .child(
-                div()
-                    .size(px(theme::ICON_SIZE))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_md()
-                    .bg(theme::icon_background())
-                    .text_size(px(16.))
-                    .child(glyph),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(div().text_size(px(14.)).truncate().child(title))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(theme::muted())
-                            .when(deletable, |d| d.font_family(theme::CODE_FONT_FAMILY))
-                            .truncate()
-                            .child(detail),
-                    ),
-            )
-            .when(confirming, |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .text_size(px(12.))
-                        .text_color(theme::warning())
-                        .child(s.delete_again),
-                )
-            })
-            .when(deletable, |d| {
-                d.child(
-                    div()
-                        .id(("snippet-delete", row))
-                        .flex_none()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .text_size(px(12.))
-                        .text_color(if confirming {
-                            theme::warning()
-                        } else {
-                            theme::muted()
-                        })
-                        .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.manager_delete(row, cx);
-                        }))
-                        .child(format!("🗑 {}", s.delete)),
-                )
-            })
-            .into_any_element()
-    }
-
-    /// The code of the selected snippet, next to the results.
-    pub(super) fn render_snippet_preview(item: &SearchItem) -> AnyElement {
-        let code = match &item.action {
-            Action::CopyToClipboard(code) => code.as_str(),
-            _ => "",
-        };
-        let total = code.lines().count();
-        let lines = code.lines().take(PREVIEW_LINES).map(|line| {
-            let line = if line.is_empty() { " " } else { line };
-            div()
-                .h(px(18.))
-                .flex_none()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(line.replace('\t', "    "))
-        });
-        div()
-            .w(px(theme::DETAIL_WIDTH))
-            .flex_none()
-            .h_full()
-            .border_l_1()
-            .border_color(theme::divider())
-            .flex()
-            .flex_col()
-            .px_5()
-            .py_4()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(div().text_size(px(26.)).child("📋"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(px(18.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(item.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme::muted())
-                                    .child(i18n::t().snippets.section),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .p_3()
-                    .rounded_md()
-                    .bg(theme::icon_background())
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .font_family(theme::CODE_FONT_FAMILY)
-                    .text_size(px(12.))
-                    .children(lines)
-                    .when(total > PREVIEW_LINES, |d| {
-                        d.child(div().text_color(theme::muted()).child("…"))
-                    }),
-            )
-            .into_any_element()
-    }
-}
-
-/// Lines of a note shown at most in its preview.
-const NOTE_PREVIEW_LINES: usize = 24;
-
-/// The text of the selected note, next to the results.
-pub(super) fn render_note_preview(note: &lumen_core::notes::Note) -> AnyElement {
-    let text = lumen_core::notes::text();
-    let modified = lumen_windows::local_time_of(note.modified).map_or_else(
-        || text.section.to_owned(),
-        |t| format!("{} · {t}", text.section),
-    );
-    let total = note.text.lines().count();
-    let lines = markdown_preview(&note.text, NOTE_PREVIEW_LINES);
-    div()
-        .w(px(theme::DETAIL_WIDTH))
-        .flex_none()
-        .h_full()
-        .border_l_1()
-        .border_color(theme::divider())
-        .flex()
-        .flex_col()
-        .px_5()
-        .py_4()
-        .gap_3()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(div().text_size(px(26.)).child("📝"))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_size(px(18.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .truncate()
-                                .child(note.display_title()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(theme::muted())
-                                .child(modified),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .p_3()
-                .rounded_md()
-                .bg(theme::icon_background())
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .text_size(px(13.))
-                .line_height(px(19.))
-                .children(lines)
-                .when(total > NOTE_PREVIEW_LINES, |d| {
-                    d.child(div().text_color(theme::muted()).child("…"))
-                }),
-        )
-        .into_any_element()
-}
-
-/// The first `max` lines of a note, drawn like the editor shows them away
-/// from the cursor: Markdown syntax hidden, headings larger, list bullets
-/// and task boxes, quotes with a bar, code in a monospace box.
-fn markdown_preview(text: &str, max: usize) -> Vec<AnyElement> {
-    use gpui::{FontWeight, StyledText};
-    use lumen_core::notes::markdown::{self, Block};
-
-    let muted: gpui::Hsla = theme::muted().into();
-    let mut rows = Vec::new();
-    for (line, md) in text.split('\n').zip(markdown::lines(text)).take(max) {
-        let indent = px(8. * f32::from(u16::try_from(md.indent / 2).unwrap_or(8)));
-        match md.block {
-            Block::Fence => continue,
-            Block::Rule => {
-                rows.push(
-                    div()
-                        .flex_none()
-                        .py_2()
-                        .child(div().h(px(1.)).bg(theme::rule()))
-                        .into_any_element(),
-                );
-                continue;
-            }
-            Block::Code => {
-                let code = if line.is_empty() { " " } else { line };
-                rows.push(
-                    div()
-                        .flex_none()
-                        .px_2()
-                        .bg(theme::code_background())
-                        .font_family(theme::CODE_FONT_FAMILY)
-                        .text_size(px(12.))
-                        .child(code.to_owned())
-                        .into_any_element(),
-                );
-                continue;
-            }
-            _ => {}
-        }
-        let (shown, highlights) = shown_text(line, &md);
-        let checked = matches!(md.block, Block::Task { checked: true });
-        let body = div()
-            .flex_1()
-            .min_w_0()
-            .child(StyledText::new(shown).with_highlights(highlights));
-        let marker = match md.block {
-            Block::Bullet => Some("•".to_owned()),
-            Block::Task { checked } => Some(if checked { "☑" } else { "☐" }.to_owned()),
-            Block::Ordered(n) => Some(format!("{n}.")),
-            _ => None,
-        };
-        let row = div().flex_none().flex().gap_2().pl(indent);
-        let row = match md.block {
-            Block::Heading(level) => row.child(
-                body.text_size(px(match level {
-                    1 => 18.,
-                    2 => 16.,
-                    _ => 14.,
-                }))
-                .line_height(px(match level {
-                    1 => 26.,
-                    2 => 23.,
-                    _ => 21.,
-                }))
-                .font_weight(FontWeight::SEMIBOLD),
-            ),
-            Block::Quote => row.child(
-                body.border_l_2()
-                    .border_color(theme::quote_bar())
-                    .pl_2()
-                    .italic()
-                    .text_color(theme::quote()),
-            ),
-            _ => row
-                .when_some(marker, |row, marker| {
-                    row.child(
-                        div()
-                            .flex_none()
-                            .text_color(if checked {
-                                muted
-                            } else {
-                                theme::accent().into()
-                            })
-                            .child(marker),
-                    )
-                })
-                .child(body),
-        };
-        rows.push(row.into_any_element());
-    }
-    rows
-}
-
-/// The text of a note line without its Markdown syntax, and the styles of
-/// what is left.
-fn shown_text(
-    line: &str,
-    md: &lumen_core::notes::markdown::Line,
-) -> (String, Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>) {
-    use gpui::{FontStyle, FontWeight, HighlightStyle, StrikethroughStyle, UnderlineStyle};
-    use lumen_core::notes::markdown::{self, Block, style};
-
-    let inline = markdown::inline(line, md.content_start());
-    let mut shown = String::new();
-    let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
-    let muted: gpui::Hsla = theme::muted().into();
-    for (range, bits) in inline.runs() {
-        if range.end <= md.content_start() || bits & style::MARKER != 0 {
-            continue;
-        }
-        let range = range.start.max(md.content_start())..range.end;
-        let start = shown.len();
-        shown.push_str(&line[range]);
-        let mut h = HighlightStyle::default();
-        if bits & style::BOLD != 0 {
-            h.font_weight = Some(FontWeight::BOLD);
-        }
-        if bits & style::ITALIC != 0 {
-            h.font_style = Some(FontStyle::Italic);
-        }
-        if bits & style::STRIKE != 0 {
-            h.strikethrough = Some(StrikethroughStyle {
-                thickness: px(1.),
-                color: None,
-            });
-        }
-        if bits & style::CODE != 0 {
-            h.background_color = Some(theme::code_background().into());
-        }
-        if bits & style::LINK != 0 {
-            h.color = Some(theme::accent().into());
-            h.underline = Some(UnderlineStyle {
-                thickness: px(1.),
-                color: None,
-                wavy: false,
-            });
-        }
-        if h != HighlightStyle::default() {
-            highlights.push((start..shown.len(), h));
-        }
-    }
-    let checked = matches!(md.block, Block::Task { checked: true });
-    if checked {
-        highlights = vec![(
-            0..shown.len(),
-            HighlightStyle {
-                color: Some(muted),
-                strikethrough: Some(StrikethroughStyle {
-                    thickness: px(1.),
-                    color: None,
-                }),
-                ..HighlightStyle::default()
-            },
-        )];
-    }
-    if shown.trim().is_empty() {
-        " ".clone_into(&mut shown);
-        highlights.clear();
-    }
-    (shown, highlights)
 }

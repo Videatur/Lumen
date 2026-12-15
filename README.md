@@ -84,6 +84,7 @@ install: one self-contained `lumen.exe` that installs itself.
 | Feature | Examples |
 |---|---|
 | **Calculator** powered by [fend](https://github.com/printfn/fend), with a time budget | `2+2`, `sqrt(2)`, `0xff to decimal`, `20% of 80` |
+| **Days to a date**: days left until a date or passed since one; a date without a year is the next (or last) one | `days until 16 dec`, `giorni a natale`, `days since 1 jan 2026`, `giorni al 25/12` |
 | **Colours**: a swatch and the HEX, RGB, HSL, HSB and OKLCH notations, each one click to copy | `#ff8800`, `rgb(255 136 0)`, `hsl(32, 100%, 50%)` |
 | **Unit conversion**, Spotlight-style, with a panel of related units | `7km`, `100°F`, `50 m²`, `7 km in yd` |
 | **Currency conversion** with ECB rates, cached for offline use | `7 usd`, `$7`, `100 € in £` |
@@ -97,9 +98,10 @@ install: one self-contained `lumen.exe` that installs itself.
 
 ### Productivity
 
-- **Notes**: a floating Markdown editor with live formatting and a formatting toolbar,
-  opened with <kbd>Alt</kbd>+<kbd>N</kbd> or from the launcher; notes are plain `.md` files,
-  searchable from Lumen, with a 30-day "recently deleted" list.
+- **Notes**: a floating Markdown editor with live formatting and a formatting toolbar.
+  <kbd>Alt</kbd>+<kbd>N</kbd> starts a new note, holding the text selected in the program in
+  front (opened beside the mouse pointer); the launcher opens the others. Notes are plain `.md`
+  files, searchable from Lumen, with a 30-day "recently deleted" list.
 - **Clipboard history**: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> or `clipboard` lists the
   text, images and files copied recently, grouped by day; <kbd>Enter</kbd> pastes the entry
   into the window that was in front. <kbd>Ctrl</kbd>+<kbd>.</kbd> pins an entry (pinned ones
@@ -161,7 +163,7 @@ the service, the program folder, the shortcut, the Apps entry, the autostart ent
 | <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Secondary action: show a file in its folder, copy an answer |
 | <kbd>Tab</kbd> on a type, folder, date, quicklink or translation | Turn it into a tag |
 | <kbd>Esc</kbd> | Clear the search, then hide the window |
-| <kbd>Alt</kbd>+<kbd>N</kbd> | Show or hide the notes window (configurable) |
+| <kbd>Alt</kbd>+<kbd>N</kbd> | New note, with the selected text (configurable); hides the notes window when in front |
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | Show the clipboard history, when enabled (configurable) |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Del</kbd> | Delete the selected clipboard entry |
 
@@ -192,6 +194,7 @@ city = "Roma"               # place used by a bare "weather"
 
 [notes]
 hotkey = "alt+n"
+selected_text = true        # new note from the selected text, beside the pointer
 
 [clipboard]
 enabled = false             # off by default

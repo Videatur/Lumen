@@ -14,6 +14,12 @@ pub enum ItemKind {
     Flight,
     /// A stock quote.
     Stock,
+    /// A place on a map (see [`crate::maps`]).
+    Place,
+    /// A GIF search on GIPHY (see [`crate::gifs`]).
+    Gif,
+    /// An emoji search (see [`crate::emoji`]).
+    Emoji,
     Clock,
     /// A timer, the stopwatch or an alarm (see [`crate::timers`]).
     Timer,
@@ -52,6 +58,9 @@ impl ItemKind {
             Self::Weather => m.section_weather,
             Self::Flight => crate::flight::text().section,
             Self::Stock => crate::stocks::text().section,
+            Self::Place => crate::maps::text().section,
+            Self::Gif => crate::gifs::SECTION,
+            Self::Emoji => crate::emoji::SECTION,
             Self::Clock => crate::world_clock::text().section,
             Self::Timer => crate::timers::text().section,
             Self::Knowledge => crate::wiki::text().section,

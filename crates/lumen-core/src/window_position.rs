@@ -140,6 +140,56 @@ pub fn place(saved: WindowPosition, monitors: &[Monitor], size: WindowSize) -> O
     })
 }
 
+/// Gap between the mouse pointer and a window opened beside it, in
+/// logical pixels.
+const POINTER_GAP: f32 = 16.;
+
+/// The monitor showing the point `(x, y)`, else the one nearest to it.
+pub fn monitor_at(x: i32, y: i32, monitors: &[Monitor]) -> Option<&Monitor> {
+    let distance = |m: &&Monitor| {
+        let b = m.bounds;
+        let dx = i64::from((b.left - x).max(0).max(x - (b.right - 1)));
+        let dy = i64::from((b.top - y).max(0).max(y - (b.bottom - 1)));
+        dx * dx + dy * dy
+    };
+    monitors.iter().min_by_key(distance)
+}
+
+/// Places a window of `width` × `height` logical pixels beside the mouse
+/// pointer at `(x, y)` (physical pixels): below and to the right of it,
+/// or on the other side where that runs off the work area of the
+/// pointer's monitor, and always inside that work area.
+pub fn beside_pointer(
+    x: i32,
+    y: i32,
+    width: f32,
+    height: f32,
+    monitors: &[Monitor],
+) -> Option<Placement> {
+    let monitor = monitor_at(x, y, monitors)?;
+    let work = monitor.work_area;
+    let gap = physical(POINTER_GAP, monitor.scale);
+    let width = physical(width, monitor.scale);
+    let height = physical(height, monitor.scale);
+    let side = |pointer: i32, length: i32, min: i32, max: i32| {
+        let after = pointer.saturating_add(gap);
+        let start = if after.saturating_add(length) <= max {
+            after
+        } else {
+            pointer.saturating_sub(gap).saturating_sub(length)
+        };
+        clamp_start(start, length, min, max)
+    };
+    Some(Placement {
+        monitor: monitor.id,
+        scale: monitor.scale,
+        position: WindowPosition {
+            x: side(x, width, work.left, work.right),
+            y: side(y, height, work.top, work.bottom),
+        },
+    })
+}
+
 /// Moves a span of `length` starting at `start` inside `min..max`; if it is
 /// longer than the range, it starts at `min` (the top or left edge stays
 /// visible).
@@ -262,6 +312,48 @@ mod tests {
         };
         let placed = place(at(50, 300), &[small], SIZE).unwrap();
         assert_eq!(placed.position, at(50, 0));
+    }
+
+    #[test]
+    fn opens_below_right_of_the_pointer() {
+        let placed = beside_pointer(500, 300, 480., 560., &[monitor(1, 0, 1.)]).unwrap();
+        assert_eq!(placed.monitor, 1);
+        assert_eq!(placed.position, at(516, 316));
+    }
+
+    #[test]
+    fn flips_to_the_other_side_near_the_edges() {
+        // Near the bottom-right corner: above and to the left instead.
+        let placed = beside_pointer(1800, 900, 480., 560., &[monitor(1, 0, 1.)]).unwrap();
+        assert_eq!(placed.position, at(1800 - 16 - 480, 900 - 16 - 560));
+        // Near the bottom only, at 150 %.
+        let placed = beside_pointer(100, 1000, 480., 560., &[monitor(1, 0, 1.5)]).unwrap();
+        assert_eq!(placed.position, at(124, 1000 - 24 - 840));
+    }
+
+    #[test]
+    fn stays_in_the_work_area_when_neither_side_fits() {
+        let small = Monitor {
+            id: 1,
+            bounds: PixelRect::new(0, 0, 800, 600),
+            work_area: PixelRect::new(0, 0, 800, 560),
+            scale: 1.,
+        };
+        let placed = beside_pointer(400, 300, 480., 560., &[small]).unwrap();
+        assert_eq!(placed.position, at(0, 0));
+    }
+
+    #[test]
+    fn uses_the_monitor_under_the_pointer() {
+        let monitors = [monitor(1, 0, 1.), monitor(2, 1920, 1.25)];
+        let placed = beside_pointer(2000, 100, 480., 560., &monitors).unwrap();
+        assert_eq!(placed.monitor, 2);
+        assert_eq!(placed.scale, 1.25);
+        assert_eq!(placed.position, at(2020, 120));
+        // Outside every monitor: the nearest one.
+        assert_eq!(monitor_at(-50, 10, &monitors).unwrap().id, 1);
+        assert_eq!(monitor_at(5000, 10, &monitors).unwrap().id, 2);
+        assert!(beside_pointer(0, 0, 10., 10., &[]).is_none());
     }
 
     #[test]

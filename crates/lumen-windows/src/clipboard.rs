@@ -11,6 +11,7 @@
 
 use std::cell::RefCell;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -25,9 +26,10 @@ use windows::Win32::Security::Cryptography::{
 };
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
-    GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, RemoveClipboardFormatListener, SetClipboardData,
+    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, EnumClipboardFormats,
+    GetClipboardData, GetClipboardFormatNameW, GetClipboardOwner, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+    RemoveClipboardFormatListener, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{
@@ -39,7 +41,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
+    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    VK_V,
 };
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -65,6 +68,29 @@ const OPEN_ATTEMPTS: u32 = 10;
 const OPEN_RETRY: Duration = Duration::from_millis(15);
 
 type OnCopy = Box<dyn Fn(Captured)>;
+
+/// Clipboard changes made while reading the selected text of another
+/// program (its copy, then the old content put back), which the history
+/// leaves out: sequence numbers from `QUIET_FROM` to `QUIET_TO`.
+static QUIET_FROM: AtomicU32 = AtomicU32::new(0);
+static QUIET_TO: AtomicU32 = AtomicU32::new(0);
+
+/// Leaves the clipboard changes after sequence number `last` out of the
+/// history, until [`end_quiet`].
+pub(crate) fn begin_quiet(last: u32) {
+    QUIET_TO.store(u32::MAX, Ordering::SeqCst);
+    QUIET_FROM.store(last.wrapping_add(1), Ordering::SeqCst);
+}
+
+/// The history keeps the changes after sequence number `last` again.
+pub(crate) fn end_quiet(last: u32) {
+    QUIET_TO.store(last, Ordering::SeqCst);
+}
+
+fn is_quiet(sequence: u32) -> bool {
+    let from = QUIET_FROM.load(Ordering::SeqCst);
+    from != 0 && (from..=QUIET_TO.load(Ordering::SeqCst)).contains(&sequence)
+}
 
 thread_local! {
     /// The watcher thread's callback, reached from its window procedure.
@@ -213,7 +239,7 @@ fn on_clipboard_update(hwnd: HWND) {
     // SAFETY: plain FFI call.
     let sequence = unsafe { GetClipboardSequenceNumber() };
     let seen = LAST_SEQUENCE.with(|s| std::mem::replace(&mut *s.borrow_mut(), sequence));
-    if sequence == seen {
+    if sequence == seen || is_quiet(sequence) {
         return;
     }
     let Some(captured) = read_clipboard(hwnd) else {
@@ -227,7 +253,7 @@ fn on_clipboard_update(hwnd: HWND) {
 }
 
 /// Closes the clipboard when dropped.
-struct OpenedClipboard;
+pub(crate) struct OpenedClipboard;
 
 impl Drop for OpenedClipboard {
     fn drop(&mut self) {
@@ -236,7 +262,7 @@ impl Drop for OpenedClipboard {
     }
 }
 
-fn open_clipboard(hwnd: HWND) -> Option<OpenedClipboard> {
+pub(crate) fn open_clipboard(hwnd: HWND) -> Option<OpenedClipboard> {
     for _ in 0..OPEN_ATTEMPTS {
         // SAFETY: plain FFI call with our own window.
         if unsafe { OpenClipboard(Some(hwnd)) }.is_ok() {
@@ -386,6 +412,36 @@ pub fn write_image(png: &[u8]) -> Result<()> {
 /// Puts files on the clipboard, as Explorer copies them: pasting them
 /// in a folder copies them there.
 pub fn write_files(paths: &[&str]) -> Result<()> {
+    let drop = drop_files(paths);
+    let effect = format_named(w!("Preferred DropEffect"));
+    // DROPEFFECT_COPY.
+    write_formats(&[(CF_HDROP, &drop), (effect, &1u32.to_le_bytes())])
+}
+
+/// Puts a downloaded GIF on the clipboard: as a file, which chat apps
+/// (Discord, Teams, `WhatsApp`) paste still animated; as `html` (the
+/// `HTML Format` of [`lumen_core::gifs::html_clipboard`]) for browsers and
+/// Word; and its address as text, for everything else.
+pub fn write_gif(path: &str, url: &str, html: &str) -> Result<()> {
+    let drop = drop_files(&[path]);
+    let effect = format_named(w!("Preferred DropEffect"));
+    let html_format = format_named(w!("HTML Format"));
+    let mut text = Vec::new();
+    for unit in url.encode_utf16().chain([0]) {
+        text.extend_from_slice(&unit.to_le_bytes());
+    }
+    let mut html = html.as_bytes().to_vec();
+    html.push(0);
+    write_formats(&[
+        (CF_HDROP, &drop),
+        (effect, &1u32.to_le_bytes()),
+        (html_format, &html),
+        (CF_UNICODETEXT, &text),
+    ])
+}
+
+/// A `DROPFILES` block listing `paths`.
+fn drop_files(paths: &[&str]) -> Vec<u8> {
     // DROPFILES: offset of the list, a point, two flags (fWide = 1).
     let mut drop = Vec::new();
     drop.extend_from_slice(&20u32.to_le_bytes());
@@ -397,9 +453,7 @@ pub fn write_files(paths: &[&str]) -> Result<()> {
         }
     }
     drop.extend_from_slice(&[0, 0]);
-    let effect = format_named(w!("Preferred DropEffect"));
-    // DROPEFFECT_COPY.
-    write_formats(&[(CF_HDROP, &drop), (effect, &1u32.to_le_bytes())])
+    drop
 }
 
 fn format_named(name: windows::core::PCWSTR) -> u32 {
@@ -408,7 +462,7 @@ fn format_named(name: windows::core::PCWSTR) -> u32 {
 }
 
 /// Replaces the clipboard's content with `data`, one block per format.
-fn write_formats(data: &[(u32, &[u8])]) -> Result<()> {
+pub(crate) fn write_formats(data: &[(u32, &[u8])]) -> Result<()> {
     let mut opened = None;
     for _ in 0..OPEN_ATTEMPTS {
         // SAFETY: plain FFI call; no owner window is needed to set data.
@@ -446,6 +500,96 @@ fn write_formats(data: &[(u32, &[u8])]) -> Result<()> {
     Ok(())
 }
 
+/// Clipboard formats whose data is not a block of global memory (GDI
+/// objects, owner-drawn and private formats): they cannot be put back.
+fn is_memory_format(format: u32) -> bool {
+    !matches!(format, 2 | 3 | 9 | 14 | 0x80..=0x8E | 0x200..=0x3FF)
+}
+
+/// What the clipboard held, to put back after reading another program's
+/// selection with a copy.
+pub(crate) struct SavedClipboard {
+    formats: Vec<(u32, Vec<u8>)>,
+}
+
+/// Larger content is not saved, and the selection is not copied then.
+const MAX_SAVED_BYTES: usize = 64 << 20;
+
+impl SavedClipboard {
+    /// Copies every format of the clipboard that can be put back. `None`
+    /// when the clipboard is busy or holds too much.
+    pub(crate) fn take() -> Option<Self> {
+        let _open = open_clipboard(HWND::default())?;
+        let mut formats = Vec::new();
+        let mut total = 0usize;
+        let mut format = 0;
+        loop {
+            // SAFETY: the clipboard is open by this thread.
+            format = unsafe { EnumClipboardFormats(format) };
+            if format == 0 {
+                break;
+            }
+            if !is_memory_format(format) || is_ole_format(format) {
+                continue;
+            }
+            let Some(bytes) = with_data(format, |data, size| {
+                // SAFETY: `size` readable bytes.
+                Some(unsafe { std::slice::from_raw_parts(data, size) }.to_vec())
+            }) else {
+                continue;
+            };
+            total += bytes.len();
+            if total > MAX_SAVED_BYTES {
+                return None;
+            }
+            formats.push((format, bytes));
+        }
+        Some(Self { formats })
+    }
+
+    /// Puts the saved content back, marked so that clipboard histories
+    /// (Windows' and Lumen's) do not record it a second time.
+    pub(crate) fn restore(&self) -> Result<()> {
+        if self.formats.is_empty() {
+            let _open = open_clipboard(HWND::default())
+                .ok_or_else(|| Error::Platform("the clipboard is busy".into()))?;
+            // SAFETY: the clipboard is open by this thread.
+            return unsafe { EmptyClipboard() }
+                .map_err(|e| Error::Platform(format!("EmptyClipboard: {e}")));
+        }
+        let formats = Formats::get();
+        let no = 0u32.to_le_bytes();
+        let mut data: Vec<(u32, &[u8])> = self
+            .formats
+            .iter()
+            .filter(|(format, _)| *format != formats.history_flag)
+            .map(|(format, bytes)| (*format, bytes.as_slice()))
+            .collect();
+        data.push((formats.history_flag, &no));
+        data.push((formats.excluded[0], &no));
+        write_formats(&data)
+    }
+}
+
+/// OLE's own formats, which describe a data object that is gone once the
+/// content is put back as plain data.
+fn is_ole_format(format: u32) -> bool {
+    let mut name = [0u16; 64];
+    // SAFETY: the buffer's length is passed with it.
+    let len = unsafe { GetClipboardFormatNameW(format, &mut name) };
+    let Ok(len) = usize::try_from(len) else {
+        return false;
+    };
+    let name = String::from_utf16_lossy(&name[..len.min(name.len())]);
+    matches!(name.as_str(), "DataObject" | "Ole Private Data")
+}
+
+/// The clipboard's sequence number, which changes with every change.
+pub(crate) fn sequence_number() -> u32 {
+    // SAFETY: plain FFI call.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
 /// Runs `read` on the locked memory of the clipboard's `format`.
 /// The clipboard must be open.
 fn with_data<T>(format: u32, read: impl FnOnce(*const u8, usize) -> Option<T>) -> Option<T> {
@@ -472,7 +616,7 @@ fn read_dword(format: u32) -> Option<u32> {
     })
 }
 
-fn read_text() -> Option<String> {
+pub(crate) fn read_text() -> Option<String> {
     with_data(CF_UNICODETEXT, |data, size| {
         let units = size / 2;
         // Larger than the history keeps even if all ASCII.
@@ -509,7 +653,7 @@ fn open_process(pid: u32) -> Option<OwnedHandle> {
     Some(unsafe { OwnedHandle::from_raw_handle(handle.0) })
 }
 
-fn process_path(pid: u32) -> Option<String> {
+pub(crate) fn process_path(pid: u32) -> Option<String> {
     let process = open_process(pid)?;
     let mut buffer = [0u16; 1024];
     let mut len = u32::try_from(buffer.len()).ok()?;
@@ -528,7 +672,7 @@ fn process_path(pid: u32) -> Option<String> {
 
 /// Whether the process runs as administrator; also true when its token
 /// cannot be read, which is the case for those processes.
-fn runs_elevated(pid: u32) -> bool {
+pub(crate) fn runs_elevated(pid: u32) -> bool {
     let Some(process) = open_process(pid) else {
         return true;
     };
@@ -594,7 +738,7 @@ pub fn paste_into(window: isize) -> Pasted {
     if !crate::is_elevated() && runs_elevated(pid) {
         return Pasted::Elevated;
     }
-    wait_for_released_keys(Duration::from_secs(1));
+    let _ = wait_for_released_keys(Duration::from_secs(1));
     // SAFETY: plain FFI call; allowed, the user's last input came to Lumen.
     let _ = unsafe { SetForegroundWindow(hwnd) };
     let start = Instant::now();
@@ -612,7 +756,9 @@ pub fn paste_into(window: isize) -> Pasted {
     Pasted::Yes
 }
 
-fn wait_for_released_keys(limit: Duration) {
+/// Waits until no modifier key is held, for up to `limit`; whether they
+/// all were released.
+pub(crate) fn wait_for_released_keys(limit: Duration) -> bool {
     let held = || {
         [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
             .into_iter()
@@ -620,12 +766,25 @@ fn wait_for_released_keys(limit: Duration) {
             .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
     };
     let start = Instant::now();
-    while held() && start.elapsed() < limit {
+    while held() {
+        if start.elapsed() >= limit {
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
+    true
 }
 
 fn send_ctrl_v() {
+    send_ctrl(VK_V);
+}
+
+/// Types <kbd>Ctrl</kbd>+<kbd>C</kbd> in the window in front.
+pub(crate) fn send_ctrl_c() {
+    send_ctrl(VK_C);
+}
+
+fn send_ctrl(letter: VIRTUAL_KEY) {
     let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -642,8 +801,8 @@ fn send_ctrl_v() {
     };
     let inputs = [
         key(VK_CONTROL, false),
-        key(VK_V, false),
-        key(VK_V, true),
+        key(letter, false),
+        key(letter, true),
         key(VK_CONTROL, true),
     ];
     // SAFETY: the inputs are fully initialised keyboard events.

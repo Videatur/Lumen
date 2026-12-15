@@ -7,6 +7,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-15
+
+### Added
+
+- **GIF search**, like Raycast: `gifs` + <kbd>Tab</kbd> (or `gifs cats`, then <kbd>Enter</kbd>)
+  shows GIPHY's GIFs in one grid across the window, its trending ones while nothing is typed.
+  The arrows move in the grid; <kbd>Enter</kbd> pastes the selected GIF where you were (as a
+  file, so chat apps keep it animated), <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it. Only the
+  GIF under the mouse, or else the selected one, is animated, to keep memory low. Needs a
+  free GIPHY key (Settings › GIF, stored encrypted); `gif` alone still filters `.gif` files.
+- **Emoji search**, like the Windows emoji panel (<kbd>Win</kbd>+<kbd>.</kbd>) in the GIF grid:
+  `emoji` or `emojis` + <kbd>Tab</kbd> (or `emoji heart`, then <kbd>Enter</kbd>) shows the
+  emoji found, by name and keyword in the interface language and in English (`cuore`,
+  `pollice`, `citta` finds "città"); with nothing typed, the most used ones and then every
+  emoji by group. <kbd>Enter</kbd> pastes the selected emoji where you were,
+  <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it; the footer shows its name. Skin tone in
+  Settings › Emoji. Works offline: Unicode's emoji (17.0) and CLDR's names in the 24
+  languages are embedded (about 800 KB), only the current language is read when the grid
+  opens, and emoji that the installed Segoe UI Emoji cannot draw are left out.
+- **Notes and snippets listed in the launcher**, like Raycast: "Open notes" now lists the notes
+  inside the launcher (Today, Yesterday, Earlier, the most recently changed first) with a
+  search bar that finds them by title or text, instead of opening the notes window on the
+  last one. The selected note is drawn on the window's own background with its Markdown
+  formatting (headings, bold, lists, tasks, quotes, code), then an "Information" section like
+  the clipboard history's: title, characters, words, created, modified. <kbd>Enter</kbd> opens
+  it in the notes window, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies its text,
+  <kbd>Ctrl</kbd>+<kbd>N</kbd> writes a new one, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Del</kbd>
+  moves it to "recently deleted". "Manage snippets" is the same list for the snippets (by
+  name, searched by name or code): the code on the background, then name, lines, characters
+  and words; <kbd>Enter</kbd> copies, <kbd>Ctrl</kbd>+<kbd>E</kbd> edits,
+  <kbd>Ctrl</kbd>+<kbd>N</kbd> creates, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Del</kbd> deletes
+  (pressed twice). A note or snippet found by the ordinary search shows the same panel.
+- **Notes from selected text**: select text in any program (a page in Chrome, a document, an
+  email) and press <kbd>Alt</kbd>+<kbd>N</kbd>: the new note starts with that text and its
+  window opens beside the mouse pointer, on that pointer's monitor and inside its work area.
+  The text is read through UI Automation, which leaves the clipboard alone; where a program
+  does not offer it, Lumen copies the selection and then puts the clipboard back as it was
+  (that copy is not added to Lumen's clipboard history). Nothing is read from programs running
+  as administrator, and no copy is typed into terminals, code editors, remote desktops or
+  virtual machines. Can be turned off in Settings › Notes (`notes.selected_text`).
+- **Days to a date**, answered inline like a calculation: `days until 16 dec` = 1 day,
+  `giorni al 25 dicembre`, `quanti giorni mancano a natale`, `days since 1 jan`. Dates can be
+  written with the month name or abbreviation (`16 dic`, `dec 16th`, `1° gennaio 2028`),
+  as numbers (`16/12`, `16.12.2027`, `2027-12-16`) or as a named day (`christmas`,
+  `capodanno`, `ferragosto`). A date without a year is the next one for "until" and the last
+  one for "since"; with a year, a date on the other side of today is shown as "14 days ago"
+  or "in 5 days". The side panel shows the full date with its weekday; <kbd>Enter</kbd> copies
+  the answer, <kbd>Ctrl</kbd>+<kbd>Enter</kbd> the number alone. Phrases in English, Italian,
+  German, French, Spanish and Portuguese, listed in Settings › Keywords.
+
+### Changed
+
+- <kbd>Alt</kbd>+<kbd>N</kbd> now always starts a new note instead of reopening the last one
+  (an empty note already open is reused). It still hides the notes window when that is in
+  front; the launcher's "Open notes" and <kbd>Ctrl</kbd>+<kbd>P</kbd> reach the older notes.
+
+- Lumen uses less memory: the file index takes about 12% less (30.6 MB instead of 34.7 MB for
+  526,000 files), and the icon and preview caches are limited by size, dropping the pictures
+  shown longest ago.
+
+### Fixed
+
+- **Settings follow the arrows**: moving with <kbd>↑</kbd>/<kbd>↓</kbd> past the visible
+  categories or options now scrolls the list to keep the selected one in view, in both
+  directions (wrapping to the top or bottom too); the category list was not scrollable by
+  keyboard at all. The list also returns to the selected quicklink after its form closes.
+- The index service frees a client's slot as soon as it notices that Lumen has closed. With a
+  drive where nothing changes the slot stayed taken, and after a few restarts Lumen waited 15
+  seconds and asked for administrator rights.
 
 ## [0.5.0] - 2026-12-14
 
@@ -255,7 +324,7 @@ First public release.
   previous kept as `*.old.log`.
 - CI workflow running `cargo fmt`, `cargo clippy` (pedantic) and `cargo test`.
 
-[Unreleased]: https://github.com/Videatur/Lumen/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/Videatur/Lumen/compare/v0.5.1...HEAD
 [0.1.0]: https://github.com/Videatur/Lumen/releases/tag/v0.1.0
 [0.2.0]: https://github.com/Videatur/Lumen/releases/tag/v0.2.0
 [0.3.0]: https://github.com/Videatur/Lumen/releases/tag/v0.3.0
@@ -263,3 +332,4 @@ First public release.
 [0.3.2]: https://github.com/Videatur/Lumen/releases/tag/v0.3.2
 [0.4.0]: https://github.com/Videatur/Lumen/releases/tag/v0.4.0
 [0.5.0]: https://github.com/Videatur/Lumen/releases/tag/v0.5.0
+[0.5.1]: https://github.com/Videatur/Lumen/releases/tag/v0.5.1

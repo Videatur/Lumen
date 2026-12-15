@@ -240,6 +240,7 @@ fn main() -> anyhow::Result<()> {
     let translate = lumen_core::translate::TranslateService::new(config.translate.clone());
     let flights = FlightService::default();
     let stocks = StockService::default();
+    let maps = lumen_core::maps::MapService::default();
     let snippets = state::Snippets::load();
     let (notes_tx, notes_rx) = futures::channel::mpsc::unbounded::<()>();
     let mut notes = state::Notes::load(notes_tx);
@@ -268,7 +269,10 @@ fn main() -> anyhow::Result<()> {
         notes.store.clone(),
         system_settings.index.clone(),
         games.index.clone(),
-    );
+    )
+    .with_maps(maps.clone(), &config.maps)
+    .with_gifs(&config.gifs)
+    .with_emoji(&config.emoji);
     let file_searcher = Arc::new(WindowsFileIndex::start(config.file_search.clone()));
     let file_index = file_searcher.clone();
 
@@ -316,6 +320,12 @@ fn main() -> anyhow::Result<()> {
                 translate,
                 flights,
                 stocks,
+                maps,
+                gifs: lumen_core::gifs::GifService::default(),
+                tiles: lumen_core::maps::tiles::TileCache::new(
+                    lumen_core::maps::tiles::TileCache::default_dir()
+                        .unwrap_or_else(|| std::env::temp_dir().join("Lumen").join("tiles")),
+                ),
                 usage_path,
                 snippets,
                 notes,
@@ -362,14 +372,15 @@ fn forward_hotkey(mut presses: futures::channel::mpsc::UnboundedReceiver<()>, cx
     .detach();
 }
 
-/// Shows or hides the notes window on every press of its shortcut.
+/// Opens a new note, or hides the notes window, on every press of its
+/// shortcut.
 fn forward_notes_hotkey(
     mut presses: futures::channel::mpsc::UnboundedReceiver<()>,
     cx: &mut gpui::App,
 ) {
     cx.spawn(async move |cx| {
         while presses.next().await.is_some() {
-            cx.update(ui::notes::toggle);
+            cx.update(ui::notes::on_hotkey);
         }
     })
     .detach();

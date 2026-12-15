@@ -58,6 +58,10 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Debug, Clone, Copy)]
 pub struct TextChanged;
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of one field"
+)]
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
@@ -75,6 +79,9 @@ pub struct TextInput {
     /// Only the text (and a margin after it) takes the mouse; the empty
     /// rest of the field lets the clicks through, see [`Self::hit_text_only`].
     hit_text_only: bool,
+    /// <kbd>←</kbd> and <kbd>→</kbd> are left to the parent (the GIF grid
+    /// moves with them), see [`Self::set_arrows_to_parent`].
+    arrows_to_parent: bool,
 }
 
 /// Emitted when Backspace is pressed with the cursor at the start and
@@ -107,6 +114,7 @@ impl TextInput {
             text_size: 22.,
             line_height: 30.,
             hit_text_only: false,
+            arrows_to_parent: false,
         }
     }
 
@@ -122,6 +130,12 @@ impl TextInput {
     pub fn hit_text_only(mut self) -> Self {
         self.hit_text_only = true;
         self
+    }
+
+    /// While on, <kbd>←</kbd> and <kbd>→</kbd> (without a selection) do not
+    /// move the cursor but reach the parent's key bindings.
+    pub fn set_arrows_to_parent(&mut self, on: bool) {
+        self.arrows_to_parent = on;
     }
 
     pub fn set_placeholder(
@@ -175,6 +189,10 @@ impl TextInput {
     }
 
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.arrows_to_parent && self.selected_range.is_empty() {
+            cx.propagate();
+            return;
+        }
         if self.selected_range.is_empty() {
             self.move_to(self.previous_boundary(self.cursor_offset()), window, cx);
         } else {
@@ -183,6 +201,10 @@ impl TextInput {
     }
 
     fn right(&mut self, _: &Right, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.arrows_to_parent && self.selected_range.is_empty() {
+            cx.propagate();
+            return;
+        }
         if self.selected_range.is_empty() {
             self.move_to(self.next_boundary(self.selected_range.end), window, cx);
         } else {

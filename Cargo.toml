@@ -4,7 +4,7 @@ members = ["crates/lumen-core", "crates/lumen-windows", "crates/lumen"]
 default-members = ["crates/lumen"]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -31,6 +31,8 @@ image = { version = "0.25", default-features = false }
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 log = "0.4"
 memchr = "2"
+# Already pulled in by GPUI (through png); inflates the embedded emoji names.
+miniz_oxide = "0.8"
 # Already pulled in by GPUI; gives the HWND of the launcher window.
 raw-window-handle = "0.6"
 rayon = "1"

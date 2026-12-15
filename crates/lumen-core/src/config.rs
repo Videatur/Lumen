@@ -44,6 +44,12 @@ pub struct Config {
     /// Keywords that open or search web sites (see [`crate::quicklinks`]).
     pub quicklinks: crate::quicklinks::QuicklinksConfig,
     pub translate: crate::translate::TranslateConfig,
+    /// Places on a map (see [`crate::maps`]).
+    pub maps: crate::maps::MapsConfig,
+    /// GIF search on GIPHY (see [`crate::gifs`]).
+    pub gifs: crate::gifs::GifsConfig,
+    /// Emoji search (see [`crate::emoji`]).
+    pub emoji: crate::emoji::EmojiConfig,
 }
 
 /// The timers window (see [`crate::timers`]).
@@ -133,11 +139,14 @@ impl ClipboardConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NotesConfig {
-    /// Global shortcut that shows or hides the notes window, e.g.
-    /// `"alt+n"`; empty for none.
+    /// Global shortcut that opens a new note (or hides the notes window
+    /// when it is in front), e.g. `"alt+n"`; empty for none.
     pub hotkey: String,
     /// The window floats above the other windows.
     pub always_on_top: bool,
+    /// The shortcut starts the new note with the text selected in the
+    /// program in front, and opens the window beside the mouse pointer.
+    pub selected_text: bool,
 }
 
 impl Default for NotesConfig {
@@ -145,6 +154,7 @@ impl Default for NotesConfig {
         Self {
             hotkey: "alt+n".to_owned(),
             always_on_top: true,
+            selected_text: true,
         }
     }
 }
@@ -429,6 +439,9 @@ impl Default for Config {
             clipboard: ClipboardConfig::default(),
             quicklinks: crate::quicklinks::QuicklinksConfig::default(),
             translate: crate::translate::TranslateConfig::default(),
+            maps: crate::maps::MapsConfig::default(),
+            gifs: crate::gifs::GifsConfig::default(),
+            emoji: crate::emoji::EmojiConfig::default(),
         }
     }
 }
@@ -629,6 +642,8 @@ impl Config {
             &self.flights.aerodatabox_key,
             &self.stocks.finnhub_key,
             &self.translate.azure_key,
+            &self.maps.geoapify_key,
+            &self.gifs.giphy_key,
         ]
         .into_iter()
     }

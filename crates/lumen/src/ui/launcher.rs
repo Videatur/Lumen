@@ -3,7 +3,11 @@
 
 mod clipboard;
 mod dictionary;
+mod emoji;
 mod flight;
+mod gifs;
+mod library;
+mod maps;
 mod quicklinks;
 mod settings;
 mod snippets;
@@ -51,7 +55,9 @@ actions!(
         BackTabPressed,
         DeleteItem,
         TogglePin,
-        CycleFilter
+        CycleFilter,
+        NewItem,
+        EditItem
     ]
 );
 
@@ -98,13 +104,17 @@ pub fn bind_keys(cx: &mut App) {
         // arrows while they have the focus.
         KeyBinding::new("left", Decrease, Some(CONTEXT)),
         KeyBinding::new("right", Increase, Some(CONTEXT)),
-        // Only reached in the snippet list: the text inputs take Del.
+        // Only reached in the settings: the text inputs take Del.
         KeyBinding::new("delete", DeleteItem, Some(CONTEXT)),
-        // Deletes the selected entry of the clipboard history.
+        // Deletes the selected entry of the clipboard history, note or
+        // snippet.
         KeyBinding::new("ctrl-shift-delete", DeleteItem, Some(CONTEXT)),
         // Pin the selected entry of the clipboard history; show one kind.
         KeyBinding::new("ctrl-.", TogglePin, Some(CONTEXT)),
         KeyBinding::new("ctrl-p", CycleFilter, Some(CONTEXT)),
+        // The note and snippet lists: write a new one, edit the selected.
+        KeyBinding::new("ctrl-n", NewItem, Some(CONTEXT)),
+        KeyBinding::new("ctrl-e", EditItem, Some(CONTEXT)),
     ]);
 }
 
@@ -184,10 +194,9 @@ pub struct Launcher {
     was_active: bool,
     /// The settings view, shown instead of the results while open.
     settings: Option<settings::SettingsView>,
-    /// Holds the keyboard in the settings view (outside its text fields)
-    /// and in the snippet list.
+    /// Holds the keyboard in the settings view (outside its text fields).
     settings_focus: FocusHandle,
-    /// The snippet form or list, shown instead of the results while open.
+    /// The snippet form, shown instead of the results while open.
     snippets: Option<snippets::SnippetView>,
     /// The snippets being written to disk.
     snippet_save: Option<snippets::PendingSave>,
@@ -195,11 +204,19 @@ pub struct Launcher {
     clipboard: bool,
     /// The kind of entry the history shows (<kbd>Ctrl</kbd>+<kbd>P</kbd>).
     clip_filter: lumen_core::clipboard::KindFilter,
+    /// The notes or the snippets listed instead of the search results.
+    library: library::LibraryState,
     /// The quicklink tag (`google` + Tab): the query is searched on its site.
     quicklink: Option<lumen_core::quicklinks::Link>,
     /// The translation tag (`traduci in inglese` + Tab): the query is
     /// translated.
     translate: translate::TranslateState,
+    /// The maps tag (`mappa` + Tab) and the place asked for.
+    maps: maps::MapsState,
+    /// The GIF tag (`gifs` + Tab): the grid of GIPHY's GIFs.
+    gifs: gifs::GifState,
+    /// The emoji tag (`emoji` + Tab): the grid of emoji.
+    emoji: emoji::EmojiState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -282,8 +299,12 @@ impl Launcher {
             snippet_save: None,
             clipboard: false,
             clip_filter: lumen_core::clipboard::KindFilter::All,
+            library: library::LibraryState::default(),
             quicklink: None,
             translate: translate::TranslateState::default(),
+            maps: maps::MapsState::default(),
+            gifs: gifs::GifState::default(),
+            emoji: emoji::EmojiState::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -292,10 +313,18 @@ impl Launcher {
     pub fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         if self.clipboard {
             self.show_clips(cx);
+        } else if self.library().is_some() {
+            self.show_library(cx);
         } else if self.quicklink.is_some() {
             self.show_quicklink(cx);
         } else if self.translate.command.is_some() {
             self.show_translation(cx);
+        } else if self.maps.tagged {
+            self.show_places(cx);
+        } else if self.gifs.tagged {
+            self.search_gifs(cx);
+        } else if self.emoji.tagged {
+            self.search_emoji(cx);
         } else if self.has_search() {
             self.run_fast_providers(cx);
             self.update_suffix(cx);
@@ -323,12 +352,31 @@ impl Launcher {
             self.show_clips(cx);
             return;
         }
+        if self.library().is_some() {
+            self.selected = 0;
+            self.items.clear();
+            self.show_library(cx);
+            return;
+        }
         if self.quicklink.is_some() {
             self.show_quicklink(cx);
             return;
         }
         if self.translate.command.is_some() {
             self.show_translation(cx);
+            return;
+        }
+        if self.maps.tagged {
+            self.selected = 0;
+            self.show_places(cx);
+            return;
+        }
+        if self.gifs.tagged {
+            self.search_gifs(cx);
+            return;
+        }
+        if self.emoji.tagged {
+            self.search_emoji(cx);
             return;
         }
         self.typed_date = self.read_typed_date(cx);
@@ -374,7 +422,12 @@ impl Launcher {
 
     /// Whether there is something to search: text, or a tag alone.
     fn has_search(&self) -> bool {
-        self.clipboard || self.has_tag() || !self.query.trim().is_empty()
+        self.clipboard
+            || self.library().is_some()
+            || self.gifs.tagged
+            || self.emoji.tagged
+            || self.has_tag()
+            || !self.query.trim().is_empty()
     }
 
     fn has_tag(&self) -> bool {
@@ -524,10 +577,18 @@ impl Launcher {
     fn remove_last_tag(&mut self, cx: &mut Context<'_, Self>) {
         if self.clipboard {
             self.close_clipboard(cx);
+        } else if self.library().is_some() {
+            self.close_library(cx);
         } else if self.quicklink.is_some() {
             self.clear_quicklink(cx);
         } else if self.translate.command.is_some() {
             self.clear_translation(cx);
+        } else if self.maps.tagged {
+            self.clear_maps_tag(cx);
+        } else if self.gifs.tagged {
+            self.clear_gifs_tag(cx);
+        } else if self.emoji.tagged {
+            self.clear_emoji_tag(cx);
         } else if self.date.is_some() {
             self.set_date(None, cx);
         } else if self.filter.is_some() {
@@ -561,8 +622,30 @@ impl Launcher {
             self.settings_switch_pane(window, cx);
             return;
         }
-        if self.clipboard {
+        if self.clipboard || self.library().is_some() {
             self.select_next(&SelectNext, window, cx);
+            return;
+        }
+        if self.gifs.tagged {
+            self.move_in_grid(1, cx);
+            return;
+        }
+        if self.emoji.tagged {
+            self.move_in_emoji_grid(1, 0, cx);
+            return;
+        }
+        // `emoji` + Tab: the emoji grid.
+        if self.emoji_tab(cx) {
+            return;
+        }
+        // `gifs` + Tab: the GIF grid. Before the file types: `gifs` is not
+        // one, while `gif` stays the .gif files.
+        if self.gifs_tab(cx) {
+            return;
+        }
+        // `mappa` + Tab: the maps become the tag. With a key it wins over
+        // the Google Maps quicklink (`mappe`, `maps`), which stays without.
+        if Self::maps_has_key(cx) && self.maps_tab(cx) {
             return;
         }
         // `google` + Tab: the quicklink becomes the tag.
@@ -571,6 +654,9 @@ impl Launcher {
         }
         // `traduci in inglese` + Tab: the languages become the tag.
         if self.translate_tab(cx) {
+            return;
+        }
+        if self.maps_tab(cx) {
             return;
         }
         if let Some((item, path)) = self.selected_folder() {
@@ -617,6 +703,17 @@ impl Launcher {
     fn update_suffix(&mut self, cx: &mut Context<'_, Self>) {
         let quicklink_hint = self.quicklink_hint(cx);
         let translate_hint = self.translate_hint(cx);
+        let maps_hint = self.maps_hint(cx);
+        // The same priority as Tab's.
+        let link_hint = if Self::maps_has_key(cx) {
+            maps_hint.or(quicklink_hint)
+        } else {
+            quicklink_hint.or(maps_hint)
+        };
+        let link_hint = self
+            .gifs_hint(cx)
+            .or_else(|| self.emoji_hint(cx))
+            .or(link_hint);
         if self.is_folder_search() {
             let hint = self.selected_folder().map(|(item, _)| {
                 SharedString::from(i18n::fill(i18n::t().filters.folder_hint, &item.title))
@@ -666,8 +763,8 @@ impl Launcher {
             })
             // "traduci in inglese  Tab: traduci in inglese"
             .or(translate_hint)
-            // "google  Tab: cerca su Google"
-            .or(quicklink_hint)
+            // "google  Tab: cerca su Google", "mappa  Tab: cerca nelle mappe"
+            .or(link_hint)
             .or_else(|| {
                 // "file di ieri  Tab: solo Ieri"
                 let date = self.typed_date.as_ref()?;
@@ -828,7 +925,10 @@ impl Launcher {
                 ItemKind::Calculator | ItemKind::Clock | ItemKind::Weather
             )
         });
-        let answered = answered || self.is_explicit_flight() || self.is_explicit_stock();
+        let answered = answered
+            || self.is_explicit_flight()
+            || self.is_explicit_stock()
+            || self.is_explicit_place();
         let too_short = query.chars().count() < content_search::MIN_QUERY_CHARS;
         let folders_only = self.is_folder_search();
         if !config.enabled || !config.contents || answered || too_short || folders_only {
@@ -959,6 +1059,7 @@ impl Launcher {
     fn update_preview(&mut self, cx: &mut Context<'_, Self>) {
         self.update_flight(cx);
         self.update_stock(cx);
+        self.update_places(cx);
         let Some(item) = self.items.get(self.selected) else {
             return;
         };
@@ -1025,6 +1126,15 @@ impl Launcher {
             self.settings_move(true, window, cx);
             return;
         }
+        if self.gifs.tagged {
+            #[allow(clippy::cast_possible_wrap, reason = "four columns")]
+            self.move_in_grid(gifs::COLUMNS as isize, cx);
+            return;
+        }
+        if self.emoji.tagged {
+            self.move_in_emoji_grid(0, 1, cx);
+            return;
+        }
         self.select(self.selected + 1, cx);
     }
 
@@ -1042,6 +1152,15 @@ impl Launcher {
             self.settings_move(false, window, cx);
             return;
         }
+        if self.gifs.tagged {
+            #[allow(clippy::cast_possible_wrap, reason = "four columns")]
+            self.move_in_grid(-(gifs::COLUMNS as isize), cx);
+            return;
+        }
+        if self.emoji.tagged {
+            self.move_in_emoji_grid(0, -1, cx);
+            return;
+        }
         let len = self.items.len().max(1);
         self.select(self.selected + len - 1, cx);
     }
@@ -1051,6 +1170,10 @@ impl Launcher {
             self.quicklink_form_move(false, window, cx);
         } else if self.is_in_settings() {
             self.settings_switch_pane(window, cx);
+        } else if self.gifs.tagged {
+            self.move_in_grid(-1, cx);
+        } else if self.emoji.tagged {
+            self.move_in_emoji_grid(-1, 0, cx);
         } else {
             self.select_previous(&SelectPrevious, window, cx);
         }
@@ -1069,10 +1192,26 @@ impl Launcher {
     }
 
     fn decrease(&mut self, _: &Decrease, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.gifs.tagged && !self.is_in_settings() {
+            self.move_in_grid(-1, cx);
+            return;
+        }
+        if self.emoji.tagged && !self.is_in_settings() {
+            self.move_in_emoji_grid(-1, 0, cx);
+            return;
+        }
         self.settings_step(false, window, cx);
     }
 
     fn increase(&mut self, _: &Increase, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.gifs.tagged && !self.is_in_settings() {
+            self.move_in_grid(1, cx);
+            return;
+        }
+        if self.emoji.tagged && !self.is_in_settings() {
+            self.move_in_emoji_grid(1, 0, cx);
+            return;
+        }
         self.settings_step(true, window, cx);
     }
 
@@ -1104,10 +1243,18 @@ impl Launcher {
             self.input.update(cx, TextInput::clear);
         } else if self.clipboard {
             self.close_clipboard(cx);
+        } else if self.library().is_some() {
+            self.close_library(cx);
         } else if self.quicklink.is_some() {
             self.clear_quicklink(cx);
         } else if self.translate.command.is_some() {
             self.clear_translation(cx);
+        } else if self.maps.tagged {
+            self.clear_maps_tag(cx);
+        } else if self.gifs.tagged {
+            self.clear_gifs_tag(cx);
+        } else if self.emoji.tagged {
+            self.clear_emoji_tag(cx);
         } else if self.has_tag() {
             self.clear_tags(cx);
         } else {
@@ -1124,10 +1271,28 @@ impl Launcher {
             self.delete_quicklink(cx);
             return;
         }
-        self.snippets_delete(cx);
+        self.library_delete(cx);
     }
 
     fn confirm(&mut self, secondary: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.gifs.tagged {
+            self.gifs_confirm(!secondary, window, cx);
+            return;
+        }
+        if self.emoji.tagged {
+            self.emoji_confirm(!secondary, window, cx);
+            return;
+        }
+        // `emoji cuore`: the grid.
+        if self
+            .items
+            .get(self.selected)
+            .is_some_and(|i| i.kind == ItemKind::Emoji)
+        {
+            let words = self.items[self.selected].title.clone();
+            self.open_emoji(words, cx);
+            return;
+        }
         let Some(item) = self.items.get(self.selected).cloned() else {
             return;
         };
@@ -1153,11 +1318,27 @@ impl Launcher {
         if matches!(&action, Action::CopyToClipboard(text) if text.is_empty()) {
             return;
         }
-        if self.clipboard_confirm(&action, window, cx) {
+        if self.clipboard_confirm(&action, window, cx) || self.library_confirm(&action, window, cx)
+        {
             return;
         }
         state::record_use(&item, cx);
         match action {
+            // The row asking for a Geoapify key: its option.
+            Action::System(SystemCommand::LumenSettings) if item.kind == ItemKind::Place => {
+                self.open_settings_at(lumen_core::settings::Group::Maps, window, cx);
+                return;
+            }
+            // The row asking for a GIPHY key: its option.
+            Action::System(SystemCommand::LumenSettings) if item.kind == ItemKind::Gif => {
+                self.open_settings_at(lumen_core::settings::Group::Gifs, window, cx);
+                return;
+            }
+            // `gifs gatti`: the grid, instead of giphy.com.
+            Action::OpenUrl(_) if item.kind == ItemKind::Gif => {
+                self.open_gifs(item.title, cx);
+                return;
+            }
             Action::System(SystemCommand::LumenSettings) => {
                 self.open_settings(window, cx);
                 return;
@@ -1166,13 +1347,14 @@ impl Launcher {
                 self.open_snippets(command, window, cx);
                 return;
             }
-            Action::Notes(command) => {
-                let target = match command {
-                    lumen_core::NoteCommand::Create => super::notes::Target::New,
-                    lumen_core::NoteCommand::Open => super::notes::Target::Last,
-                };
+            // "Open notes": their list, like Raycast's.
+            Action::Notes(lumen_core::NoteCommand::Open) => {
+                self.open_library(library::Library::Notes, None, window, cx);
+                return;
+            }
+            Action::Notes(lumen_core::NoteCommand::Create) => {
                 window.remove_window();
-                cx.defer(move |cx| super::notes::open(target, cx));
+                cx.defer(|cx| super::notes::open(super::notes::Target::New, cx));
                 return;
             }
             Action::Timers(command) => {
@@ -1205,8 +1387,18 @@ impl Launcher {
     }
 
     fn desired_height(&self) -> f32 {
-        if self.is_in_settings() || self.is_in_snippets() || self.clipboard {
+        if self.is_in_settings()
+            || self.is_in_snippets()
+            || self.clipboard
+            || self.library().is_some()
+        {
             return theme::INPUT_HEIGHT + 1. + theme::MAX_LIST_HEIGHT + theme::FOOTER_HEIGHT;
+        }
+        if self.gifs.tagged {
+            return Self::gifs_height();
+        }
+        if self.emoji.tagged {
+            return Self::emoji_height();
         }
         if !self.has_search() {
             return theme::INPUT_HEIGHT;
@@ -1246,6 +1438,13 @@ impl Launcher {
             .is_some_and(|i| i.kind == ItemKind::Stock)
         {
             list = list.max(theme::STOCK_MIN_HEIGHT);
+        }
+        if self
+            .items
+            .get(self.selected)
+            .is_some_and(|i| i.kind == ItemKind::Place)
+        {
+            list = list.max(theme::PLACE_MIN_HEIGHT);
         }
         theme::INPUT_HEIGHT + 1. + list + theme::FOOTER_HEIGHT
     }
@@ -1427,7 +1626,7 @@ impl Launcher {
             return Some(Self::render_calculation(selected).into_any_element());
         }
         if selected.kind == ItemKind::Snippet {
-            return Some(Self::render_snippet_preview(selected));
+            return Some(library::render_snippet_panel(selected));
         }
         if let Some(panel) = clipboard::render_clip_panel(selected, cx) {
             return Some(panel);
@@ -1436,7 +1635,7 @@ impl Launcher {
             && let Action::OpenNote(id) = &selected.action
             && let Some(note) = cx.global::<AppState>().notes.store.get(id)
         {
-            return Some(snippets::render_note_preview(&note));
+            return Some(library::render_note_panel(&note));
         }
         if selected.kind == ItemKind::Weather
             && let Some((place, lookup)) = &self.weather
@@ -1455,6 +1654,9 @@ impl Launcher {
             && let Some((query, lookup)) = &self.stock
         {
             return Some(Self::render_stock(query, lookup));
+        }
+        if selected.kind == ItemKind::Place {
+            return Some(self.render_place_panel(selected, cx));
         }
         if selected.kind == ItemKind::Knowledge
             && let Some((topic, lookup)) = &self.wiki
@@ -2396,6 +2598,9 @@ fn row_detail(item: &SearchItem) -> Option<&str> {
             | ItemKind::Weather
             | ItemKind::Flight
             | ItemKind::Stock
+            | ItemKind::Place
+            | ItemKind::Gif
+            | ItemKind::Emoji
             | ItemKind::Clock
             | ItemKind::Knowledge
     );
@@ -2501,6 +2706,9 @@ fn glyph_for(item: &SearchItem) -> SharedString {
         ItemKind::Weather => "🌤️".into(),
         ItemKind::Flight => "✈️".into(),
         ItemKind::Stock => "📈".into(),
+        ItemKind::Place => "📍".into(),
+        ItemKind::Gif => "🎞️".into(),
+        ItemKind::Emoji => "😀".into(),
         ItemKind::Clock => "🕐".into(),
         ItemKind::Timer => match &item.action {
             Action::Timers(
@@ -2591,6 +2799,10 @@ impl Launcher {
             );
             return (keys.into(), actions.into());
         }
+        if let Some(library) = self.library() {
+            let (keys, actions) = split_footer(library.footer(), None, Secondary::Default);
+            return (keys.into(), actions.into());
+        }
         let m = i18n::t();
         let item = self.items.get(self.selected);
         if item.is_some_and(|i| i.id == COLOR_ID) {
@@ -2599,10 +2811,16 @@ impl Launcher {
             let (keys, actions) = split_footer(m.footer, Some(&hex), Secondary::Label(&rgb));
             return (keys.into(), actions.into());
         }
-        let primary = item.map(SearchItem::action_hint);
+        let primary = item.map(|item| match (item.kind, &item.action) {
+            (ItemKind::Place, Action::OpenUrl(_)) => lumen_core::maps::text().open,
+            _ => item.action_hint(),
+        });
         let secondary = match item {
             None => Secondary::Default,
             Some(item) => match (item.kind, &item.secondary_action) {
+                (ItemKind::Place, Some(_)) => {
+                    Secondary::Label(lumen_core::maps::text().copy_address)
+                }
                 (ItemKind::Definition, Some(_)) => {
                     Secondary::Label(lumen_core::dictionary::text().copy)
                 }
@@ -2653,12 +2871,24 @@ impl Launcher {
                 .on_click(cx.listener(|this, _, _, cx| this.close_clipboard(cx)))
                 .into_any_element()
         });
+        let library = self.library_tag().map(|label| {
+            tag("library-tag", label)
+                .on_click(cx.listener(|this, _, _, cx| this.close_library(cx)))
+                .into_any_element()
+        });
         let quicklink = self.render_quicklink_tag(cx);
         let translation = self.render_translate_tag(cx);
+        let places = self.render_maps_tag(cx);
+        let gifs = self.render_gifs_tag(cx);
+        let emoji = self.render_emoji_tag(cx);
         clipboard
             .into_iter()
+            .chain(library)
             .chain(quicklink)
             .chain(translation)
+            .chain(places)
+            .chain(gifs)
+            .chain(emoji)
             .chain(folder)
             .chain(filter)
             .chain(date)
@@ -2799,6 +3029,33 @@ impl Launcher {
 
 impl Launcher {
     /// The footer: keys and status on the left, actions on the right.
+    /// The footer's keys, actions and status: the grid's own while one is
+    /// shown.
+    fn footer_parts(
+        &self,
+        status: Option<SharedString>,
+    ) -> (SharedString, SharedString, Option<SharedString>) {
+        if self.gifs.tagged {
+            self.gifs_footer()
+        } else if self.emoji.tagged {
+            self.emoji_footer()
+        } else {
+            let (keys, actions) = self.footer_hints();
+            (keys, actions, status)
+        }
+    }
+
+    /// The GIF or emoji grid, shown instead of the list while its tag is set.
+    fn render_grid(&self, cx: &mut Context<'_, Self>) -> Option<gpui::AnyElement> {
+        if self.gifs.tagged {
+            Some(self.render_gif_grid(cx))
+        } else if self.emoji.tagged {
+            Some(self.render_emoji_grid(cx))
+        } else {
+            None
+        }
+    }
+
     fn render_footer(
         keys: SharedString,
         actions: SharedString,
@@ -2869,6 +3126,8 @@ impl Render for Launcher {
                     this.cycle_clip_filter(cx);
                 }
             }))
+            .on_action(cx.listener(Self::on_new_item))
+            .on_action(cx.listener(Self::on_edit_item))
             .size_full()
             .flex()
             .flex_col()
@@ -2882,7 +3141,9 @@ impl Render for Launcher {
         if self.is_in_settings() {
             return root.child(self.render_settings(cx));
         }
-        let (keys, actions) = self.footer_hints();
+        let (keys, actions, status) = self.footer_parts(status);
+        let grid = self.render_grid(cx);
+        let grid_shown = grid.is_some();
         root.child(
             drag_area(div())
                 .h(px(theme::INPUT_HEIGHT))
@@ -2902,26 +3163,31 @@ impl Render for Launcher {
         )
         .when(show_results, |d| {
             d.child(div().h(px(1.)).flex_none().bg(theme::divider()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(
-                            div()
-                                .id("results")
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .py(px(theme::LIST_PADDING))
-                                .flex()
-                                .flex_col()
-                                .overflow_y_scroll()
-                                .track_scroll(&self.scroll)
-                                .children(rows),
-                        )
-                        .when_some(self.render_side_panel(cx), ParentElement::child),
-                )
+                .when_some(grid, |d, grid| {
+                    d.child(div().flex_1().min_h_0().flex().child(grid))
+                })
+                .when(!grid_shown, |d| {
+                    d.child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .child(
+                                div()
+                                    .id("results")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .py(px(theme::LIST_PADDING))
+                                    .flex()
+                                    .flex_col()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .children(rows),
+                            )
+                            .when_some(self.render_side_panel(cx), ParentElement::child),
+                    )
+                })
                 .child(Self::render_footer(keys, actions, status))
         })
     }

@@ -30,13 +30,19 @@ pub enum Group {
     Quicklinks,
     /// Text translation (`traduci in inglese` + Tab).
     Translate,
+    /// Places on a map (`mappa Colosseo`): the Geoapify key.
+    Maps,
+    /// GIF search (`gifs gatti`): the GIPHY key.
+    Gifs,
+    /// Emoji search (`emoji cuore`): the skin tone.
+    Emoji,
     /// No options: the reference of every keyword of the launcher.
     Keywords,
 }
 
 impl Group {
     /// In the order of the view's category list (that of [`Setting::ALL`]).
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::General,
         Self::Results,
         Self::Exclusions,
@@ -48,6 +54,9 @@ impl Group {
         Self::Clipboard,
         Self::Quicklinks,
         Self::Translate,
+        Self::Maps,
+        Self::Gifs,
+        Self::Emoji,
         Self::Keywords,
     ];
 
@@ -65,6 +74,9 @@ impl Group {
             Self::Clipboard => "📋",
             Self::Quicklinks => "🔗",
             Self::Translate => "🌐",
+            Self::Maps => "📍",
+            Self::Gifs => "🎞️",
+            Self::Emoji => "😀",
             Self::Keywords => "🔤",
         }
     }
@@ -89,6 +101,9 @@ impl Group {
             Self::Clipboard => crate::clipboard::text().section,
             Self::Quicklinks => crate::quicklinks::text().section,
             Self::Translate => crate::translate::text().section,
+            Self::Maps => crate::maps::text().section,
+            Self::Gifs => crate::gifs::SECTION,
+            Self::Emoji => crate::emoji::SECTION,
             Self::Keywords => crate::keywords::text().section,
         }
     }
@@ -184,6 +199,7 @@ pub enum Setting {
     WeatherCity,
     NotesHotkey,
     NotesAlwaysOnTop,
+    NotesSelectedText,
     TimersHotkey,
     TimersAlwaysOnTop,
     TimersSound,
@@ -197,6 +213,17 @@ pub enum Setting {
     /// Shown masked: only its last characters.
     TranslateAzureKey,
     TranslateAzureRegion,
+    /// `maps.enabled`.
+    MapsEnabled,
+    /// Shown masked: only its last characters.
+    MapsGeoapifyKey,
+    /// `gifs.enabled`.
+    GifsEnabled,
+    /// Shown masked: only its last characters.
+    GifsGiphyKey,
+    /// `emoji.enabled`.
+    EmojiEnabled,
+    EmojiSkinTone,
 }
 
 /// Separator of [`Kind::List`] values, as shown and as typed.
@@ -204,7 +231,7 @@ pub const LIST_SEPARATOR: &str = "; ";
 
 impl Setting {
     /// In the order of the view, grouped.
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 64] = [
         Self::Language,
         Self::Appearance,
         Self::Hotkey,
@@ -219,6 +246,9 @@ impl Setting {
         Self::WeatherEnabled,
         Self::FlightsEnabled,
         Self::StocksEnabled,
+        Self::MapsEnabled,
+        Self::GifsEnabled,
+        Self::EmojiEnabled,
         Self::ShowClock,
         Self::ShowWikipedia,
         Self::ShowDictionary,
@@ -252,6 +282,7 @@ impl Setting {
         Self::Currencies,
         Self::NotesHotkey,
         Self::NotesAlwaysOnTop,
+        Self::NotesSelectedText,
         Self::TimersHotkey,
         Self::TimersAlwaysOnTop,
         Self::TimersSound,
@@ -263,6 +294,9 @@ impl Setting {
         Self::TranslateEnabled,
         Self::TranslateAzureKey,
         Self::TranslateAzureRegion,
+        Self::MapsGeoapifyKey,
+        Self::GifsGiphyKey,
+        Self::EmojiSkinTone,
     ];
 
     /// The key in `config.toml`.
@@ -314,6 +348,7 @@ impl Setting {
             Self::WeatherCity => "weather.city",
             Self::NotesHotkey => "notes.hotkey",
             Self::NotesAlwaysOnTop => "notes.always_on_top",
+            Self::NotesSelectedText => "notes.selected_text",
             Self::TimersHotkey => "timers.hotkey",
             Self::TimersAlwaysOnTop => "timers.always_on_top",
             Self::TimersSound => "timers.sound",
@@ -325,6 +360,12 @@ impl Setting {
             Self::TranslateEnabled => "translate.enabled",
             Self::TranslateAzureKey => "translate.azure_key",
             Self::TranslateAzureRegion => "translate.azure_region",
+            Self::MapsEnabled => "maps.enabled",
+            Self::MapsGeoapifyKey => "maps.geoapify_key",
+            Self::GifsEnabled => "gifs.enabled",
+            Self::GifsGiphyKey => "gifs.giphy_key",
+            Self::EmojiEnabled => "emoji.enabled",
+            Self::EmojiSkinTone => "emoji.skin_tone",
         }
     }
 
@@ -344,6 +385,9 @@ impl Setting {
             | Self::WeatherEnabled
             | Self::FlightsEnabled
             | Self::StocksEnabled
+            | Self::MapsEnabled
+            | Self::GifsEnabled
+            | Self::EmojiEnabled
             | Self::ShowClock
             | Self::ShowWikipedia
             | Self::ShowDictionary
@@ -373,7 +417,7 @@ impl Setting {
             | Self::FilesDebounceMs => Group::Files,
             Self::CurrencyRates | Self::Currency | Self::Currencies => Group::Converter,
             Self::WeatherCity => Group::Weather,
-            Self::NotesHotkey | Self::NotesAlwaysOnTop => Group::Notes,
+            Self::NotesHotkey | Self::NotesAlwaysOnTop | Self::NotesSelectedText => Group::Notes,
             Self::TimersHotkey | Self::TimersAlwaysOnTop | Self::TimersSound => Group::Timers,
             Self::ClipboardEnabled
             | Self::ClipboardRetention
@@ -383,6 +427,9 @@ impl Setting {
             Self::TranslateEnabled | Self::TranslateAzureKey | Self::TranslateAzureRegion => {
                 Group::Translate
             }
+            Self::MapsGeoapifyKey => Group::Maps,
+            Self::GifsGiphyKey => Group::Gifs,
+            Self::EmojiSkinTone => Group::Emoji,
         }
     }
 
@@ -400,6 +447,9 @@ impl Setting {
             | Self::WeatherEnabled
             | Self::FlightsEnabled
             | Self::StocksEnabled
+            | Self::MapsEnabled
+            | Self::GifsEnabled
+            | Self::EmojiEnabled
             | Self::ShowClock
             | Self::ShowWikipedia
             | Self::ShowDictionary
@@ -408,6 +458,7 @@ impl Setting {
             | Self::ShowSnippets
             | Self::ShowNotes
             | Self::NotesAlwaysOnTop
+            | Self::NotesSelectedText
             | Self::TimersAlwaysOnTop
             | Self::ShowFolders
             | Self::ShowDocuments
@@ -428,7 +479,8 @@ impl Setting {
             | Self::Appearance
             | Self::FilesMode
             | Self::TimersSound
-            | Self::ClipboardRetention => Kind::Choice,
+            | Self::ClipboardRetention
+            | Self::EmojiSkinTone => Kind::Choice,
             Self::Hotkey
             | Self::NotesHotkey
             | Self::TimersHotkey
@@ -436,7 +488,9 @@ impl Setting {
             | Self::Currency
             | Self::WeatherCity
             | Self::TranslateAzureKey
-            | Self::TranslateAzureRegion => Kind::Text,
+            | Self::TranslateAzureRegion
+            | Self::MapsGeoapifyKey
+            | Self::GifsGiphyKey => Kind::Text,
             Self::FilesScopes
             | Self::FilesExclude
             | Self::Currencies
@@ -544,6 +598,7 @@ impl Setting {
             Self::WeatherCity => s.weather_city,
             Self::NotesHotkey => crate::notes::text().hotkey,
             Self::NotesAlwaysOnTop | Self::TimersAlwaysOnTop => crate::notes::text().always_on_top,
+            Self::NotesSelectedText => crate::notes::text().selected_text,
             Self::TimersHotkey => crate::timers::text().hotkey,
             Self::TimersSound => crate::timers::text().sound,
             Self::ClipboardEnabled => crate::clipboard::text().section,
@@ -554,6 +609,12 @@ impl Setting {
             Self::TranslateEnabled => crate::translate::text().section,
             Self::TranslateAzureKey => crate::translate::text().key_label,
             Self::TranslateAzureRegion => crate::translate::text().region_label,
+            Self::MapsEnabled => crate::maps::text().section,
+            Self::MapsGeoapifyKey => crate::maps::text().key_label,
+            Self::GifsEnabled => crate::gifs::SECTION,
+            Self::GifsGiphyKey => crate::gifs::text().key_label,
+            Self::EmojiEnabled => crate::emoji::SECTION,
+            Self::EmojiSkinTone => crate::emoji::text().skin_tone,
         }
     }
 
@@ -570,6 +631,9 @@ impl Setting {
             Self::WeatherEnabled => config.weather.enabled,
             Self::FlightsEnabled => config.flights.enabled,
             Self::StocksEnabled => config.stocks.enabled,
+            Self::MapsEnabled => config.maps.enabled,
+            Self::GifsEnabled => config.gifs.enabled,
+            Self::EmojiEnabled => config.emoji.enabled,
             Self::ShowApplications => config.results.applications,
             Self::ShowGames => config.results.games,
             Self::ShowCalculator => config.results.calculator,
@@ -580,6 +644,7 @@ impl Setting {
             Self::ShowSnippets => config.results.snippets,
             Self::ShowNotes => config.results.notes,
             Self::NotesAlwaysOnTop => config.notes.always_on_top,
+            Self::NotesSelectedText => config.notes.selected_text,
             Self::TimersAlwaysOnTop => config.timers.always_on_top,
             Self::ShowFolders => config.results.folders,
             Self::ShowDocuments => config.results.documents,
@@ -611,6 +676,9 @@ impl Setting {
             Self::WeatherEnabled => &mut config.weather.enabled,
             Self::FlightsEnabled => &mut config.flights.enabled,
             Self::StocksEnabled => &mut config.stocks.enabled,
+            Self::MapsEnabled => &mut config.maps.enabled,
+            Self::GifsEnabled => &mut config.gifs.enabled,
+            Self::EmojiEnabled => &mut config.emoji.enabled,
             Self::ShowApplications => &mut config.results.applications,
             Self::ShowGames => &mut config.results.games,
             Self::ShowCalculator => &mut config.results.calculator,
@@ -621,6 +689,7 @@ impl Setting {
             Self::ShowSnippets => &mut config.results.snippets,
             Self::ShowNotes => &mut config.results.notes,
             Self::NotesAlwaysOnTop => &mut config.notes.always_on_top,
+            Self::NotesSelectedText => &mut config.notes.selected_text,
             Self::TimersAlwaysOnTop => &mut config.timers.always_on_top,
             Self::ShowFolders => &mut config.results.folders,
             Self::ShowDocuments => &mut config.results.documents,
@@ -694,8 +763,15 @@ impl Setting {
             Self::FilesScopes if config.file_search.scopes.is_empty() => s.all_drives.to_owned(),
             Self::TimersSound => sound_name(&config.timers.sound).to_owned(),
             Self::ClipboardRetention => config.clipboard.retention.label().to_owned(),
+            Self::EmojiSkinTone => config.emoji.skin_tone.label(),
             Self::TranslateAzureKey if !config.translate.azure_key.is_blank() => {
                 masked(config.translate.azure_key.expose())
+            }
+            Self::MapsGeoapifyKey if !config.maps.geoapify_key.is_blank() => {
+                masked(config.maps.geoapify_key.expose())
+            }
+            Self::GifsGiphyKey if !config.gifs.giphy_key.is_blank() => {
+                masked(config.gifs.giphy_key.expose())
             }
             _ => {
                 let text = self.edit_text(config);
@@ -722,6 +798,8 @@ impl Setting {
             Self::WeatherCity => config.weather.city.clone(),
             Self::TranslateAzureKey => config.translate.azure_key.expose().to_owned(),
             Self::TranslateAzureRegion => config.translate.azure_region.clone(),
+            Self::MapsGeoapifyKey => config.maps.geoapify_key.expose().to_owned(),
+            Self::GifsGiphyKey => config.gifs.giphy_key.expose().to_owned(),
             Self::FilesScopes => config
                 .file_search
                 .scopes
@@ -792,6 +870,12 @@ impl Setting {
                         config.clipboard.retention =
                             all[cycle(current.unwrap_or(0), all.len(), forward)];
                     }
+                    Self::EmojiSkinTone => {
+                        let all = crate::emoji::SkinTone::ALL;
+                        let current = all.iter().position(|t| *t == config.emoji.skin_tone);
+                        config.emoji.skin_tone =
+                            all[cycle(current.unwrap_or(0), all.len(), forward)];
+                    }
                     Self::FilesMode => {
                         config.file_search.mode = match config.file_search.mode {
                             IndexMode::Auto => IndexMode::Walk,
@@ -858,6 +942,8 @@ impl Setting {
             }
             Self::WeatherCity => text.clone_into(&mut config.weather.city),
             Self::TranslateAzureKey => config.translate.azure_key = text.into(),
+            Self::MapsGeoapifyKey => config.maps.geoapify_key = text.into(),
+            Self::GifsGiphyKey => config.gifs.giphy_key = text.into(),
             Self::TranslateAzureRegion => {
                 // `West Europe` as typed in the portal is `westeurope`.
                 config.translate.azure_region = text.replace(' ', "").to_ascii_lowercase();
@@ -964,7 +1050,7 @@ mod tests {
             .into_iter()
             .filter(|s| s.is_category() || s.is_exclusion())
             .collect();
-        assert_eq!(switches.len(), 26);
+        assert_eq!(switches.len(), 29);
         for setting in &switches {
             let mut config = Config::default();
             let before = setting.is_on(&config).unwrap();

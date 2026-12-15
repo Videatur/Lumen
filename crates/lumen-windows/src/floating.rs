@@ -9,10 +9,11 @@ use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, GetClientRect, GetWindowLongPtrW,
-    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTNOWHERE, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IsZoomed, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, WM_NCHITTEST, WNDPROC,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+    GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTNOWHERE, HTTOP,
+    HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, IsZoomed, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+    WM_NCHITTEST, WNDPROC, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_SYSMENU,
 };
 
 /// GPUI's window procedure, which the notes window's subclass forwards to.
@@ -154,5 +155,32 @@ pub fn set_always_on_top(hwnd: isize, on_top: bool) {
         )
     } {
         log::warn!("cannot change the notes window's z-order: {err}");
+    }
+}
+
+/// Moves `hwnd`'s top-left corner to `(x, y)` (physical pixels), then
+/// back inside `work` if it sticks out: moving to a monitor with another
+/// scale resizes the window.
+pub fn move_window_into(hwnd: isize, x: i32, y: i32, work: lumen_core::window_position::PixelRect) {
+    let hwnd = HWND(hwnd as *mut _);
+    let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    // SAFETY: `hwnd` is a live window; only its position changes.
+    if let Err(err) = unsafe { SetWindowPos(hwnd, None, x, y, 0, 0, flags) } {
+        log::warn!("cannot move the notes window: {err}");
+        return;
+    }
+    let mut rect = RECT::default();
+    // SAFETY: `rect` is a valid out-pointer.
+    if unsafe { GetWindowRect(hwnd, &raw mut rect) }.is_err() {
+        return;
+    }
+    let inside = |start: i32, length: i32, min: i32, max: i32| {
+        start.min(max.saturating_sub(length)).max(min)
+    };
+    let left = inside(rect.left, rect.right - rect.left, work.left, work.right);
+    let top = inside(rect.top, rect.bottom - rect.top, work.top, work.bottom);
+    if (left, top) != (rect.left, rect.top) {
+        // SAFETY: as above.
+        let _ = unsafe { SetWindowPos(hwnd, None, left, top, 0, 0, flags) };
     }
 }

@@ -10,8 +10,11 @@ mod clock;
 mod commands;
 mod dictionary;
 mod direct;
+mod emoji;
 mod flight;
 mod games;
+mod gifs;
+mod maps;
 mod notes;
 mod quicklinks;
 mod snippets;
@@ -28,8 +31,11 @@ pub use clock::ClockProvider;
 pub use commands::CommandsProvider;
 pub use dictionary::DictionaryProvider;
 pub use direct::DirectProvider;
+pub use emoji::EmojiProvider;
 pub use flight::FlightProvider;
 pub use games::GamesProvider;
+pub use gifs::GifsProvider;
+pub use maps::MapsProvider;
 pub use notes::NotesProvider;
 pub use quicklinks::{
     QuicklinksProvider, link_row as quicklink_row, search_row as quicklink_search_row,

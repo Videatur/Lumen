@@ -79,6 +79,12 @@ pub struct AppState {
     pub flights: FlightService,
     /// Stock quotes (in memory), downloaded by the launcher.
     pub stocks: StockService,
+    /// Places (in memory), downloaded by the launcher.
+    pub maps: lumen_core::maps::MapService,
+    /// Map tiles, cached on disk.
+    pub tiles: lumen_core::maps::tiles::TileCache,
+    /// Asks GIPHY for the GIF grid (nothing cached).
+    pub gifs: lumen_core::gifs::GifService,
     pub usage_path: Option<PathBuf>,
     pub snippets: Snippets,
     pub notes: Notes,
@@ -221,6 +227,8 @@ pub struct Notes {
     pub opening: bool,
     /// What to show once the window being created is ready.
     pub pending: Option<Target>,
+    /// The text selected in another program is being read for a new note.
+    pub capturing: bool,
     /// Keeps the notes shortcut registered; replaced when it is changed.
     pub hotkey: Option<HotkeyListener>,
     /// Where presses of the notes shortcut are sent.
@@ -244,6 +252,7 @@ impl Notes {
             window: None,
             opening: false,
             pending: None,
+            capturing: false,
             hotkey: None,
             hotkey_tx,
         }
@@ -502,8 +511,19 @@ pub fn refresh_rates(cx: &mut App) {
 
 /// Records the use of `item` for frecency and persists the statistics.
 pub fn record_use(item: &SearchItem, cx: &mut App) {
-    let state = cx.global_mut::<AppState>();
-    state.engine.record_use(item);
+    cx.global_mut::<AppState>().engine.record_use(item);
+    save_usage(cx);
+}
+
+/// Records the use of `id`, which is not a result (an emoji of the grid:
+/// `emoji:😀`), and persists the statistics.
+pub fn record_usage(id: &str, cx: &mut App) {
+    cx.global_mut::<AppState>().engine.record_id(id);
+    save_usage(cx);
+}
+
+fn save_usage(cx: &mut App) {
+    let state = cx.global::<AppState>();
     let Some(path) = state.usage_path.clone() else {
         return;
     };
@@ -617,7 +637,10 @@ pub fn apply_config(config: Config, cx: &mut App) -> Result<(), ApplyError> {
         state.notes.store.clone(),
         state.system_settings.index.clone(),
         state.games.index.clone(),
-    );
+    )
+    .with_maps(state.maps.clone(), &config.maps)
+    .with_gifs(&config.gifs)
+    .with_emoji(&config.emoji);
     if config.launch_at_startup != state.config.launch_at_startup
         && let Err(err) = lumen_windows::set_launch_at_startup(config.launch_at_startup, true)
     {

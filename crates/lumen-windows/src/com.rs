@@ -5,7 +5,8 @@ use std::marker::PhantomData;
 use lumen_core::Error;
 use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
 use windows::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    COINIT, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED, CoInitializeEx,
+    CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::UI::Shell::{IEnumShellItems, IShellItem, SIGDN};
 use windows::core::PWSTR;
@@ -25,8 +26,17 @@ pub(crate) struct ComGuard {
 
 impl ComGuard {
     pub(crate) fn apartment() -> Result<Self, Error> {
+        Self::init(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+    }
+
+    /// The multithreaded apartment, as UI Automation clients should use.
+    pub(crate) fn multithreaded() -> Result<Self, Error> {
+        Self::init(COINIT_MULTITHREADED)
+    }
+
+    fn init(mode: COINIT) -> Result<Self, Error> {
         // SAFETY: plain FFI call with no pointers; balanced by `Drop`.
-        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        let hr = unsafe { CoInitializeEx(None, mode) };
         if hr == RPC_E_CHANGED_MODE {
             // The thread already joined another apartment (e.g. an MTA
             // worker). COM is usable; we must just not uninitialise it.

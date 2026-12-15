@@ -623,8 +623,13 @@ pub fn run_index_helper(pipe_name: &str, parent_pid: u32) -> Result<()> {
 /// Reads every NTFS volume and writes its events to `out` (see
 /// [`protocol`]), then follows the change journals. Returns when `out`
 /// is closed by the reader or no volume can be read any more.
+///
+/// The first volume that finds `out` closed wakes the others: each waits
+/// for a change on its own drive, and a quiet one would keep its thread,
+/// and the client's slot in the service, for hours.
 pub(crate) fn stream_index(out: impl std::io::Write + Send) -> Result<()> {
     let out = Mutex::new(out);
+    let closed = AtomicBool::new(false);
     let volumes = open_ntfs_volumes();
     if volumes.is_empty() {
         return Err(Error::Platform("no NTFS volume could be opened".into()));
@@ -638,9 +643,12 @@ pub(crate) fn stream_index(out: impl std::io::Write + Send) -> Result<()> {
             .collect::<Vec<_>>()
             .join(", ")
     );
+    // Held by each running volume, so that it is released even on a panic.
+    let running = Arc::new(());
     std::thread::scope(|scope| {
         for volume in &volumes {
-            let out = &out;
+            let (out, closed, volumes) = (&out, &closed, &volumes);
+            let running = running.clone();
             scope.spawn(move || {
                 let result = volume.run(&mut |batch| {
                     let mut bytes = Vec::with_capacity(batch.len() * 48);
@@ -652,6 +660,7 @@ pub(crate) fn stream_index(out: impl std::io::Write + Send) -> Result<()> {
                         Ok(()) => true,
                         Err(err) => {
                             log::info!("pipe closed ({err}); stopping {}", volume.root());
+                            closed.store(true, Ordering::Release);
                             false
                         }
                     }
@@ -659,8 +668,15 @@ pub(crate) fn stream_index(out: impl std::io::Write + Send) -> Result<()> {
                 if let Err(err) = result {
                     log::error!("volume {}: {err}", volume.volume());
                 }
+                let others = Arc::downgrade(&running);
+                drop(running);
+                while closed.load(Ordering::Acquire) && others.strong_count() > 0 {
+                    volumes.iter().for_each(NtfsVolume::cancel);
+                    std::thread::sleep(Duration::from_millis(20));
+                }
             });
         }
+        drop(running);
     });
     Ok(())
 }

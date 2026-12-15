@@ -47,6 +47,7 @@ impl Launcher {
         if self.is_in_snippets() {
             self.snippets = None;
         }
+        self.library = super::library::LibraryState::default();
         self.date = None;
         self.filter = None;
         self.folder = None;
@@ -428,12 +429,23 @@ fn render_facts(clip: &Clip, kind: &'static str, cx: &App) -> impl IntoElement {
     if let Some(source) = source {
         rows.push((text.source, source.into_any_element()));
     }
-    rows.extend(facts(clip, kind).into_iter().map(|(label, value)| {
-        (
-            label,
-            div().min_w_0().truncate().child(value).into_any_element(),
-        )
-    }));
+    rows.extend(
+        facts(clip, kind)
+            .into_iter()
+            .map(|(label, value)| (label, fact_value(value))),
+    );
+    information(rows)
+}
+
+/// A value of the facts, cut with an ellipsis when too long.
+pub(super) fn fact_value(value: String) -> AnyElement {
+    div().min_w_0().truncate().child(value).into_any_element()
+}
+
+/// "Information", then a line for each fact, like Raycast's: also under
+/// the notes and the snippets.
+pub(super) fn information(rows: Vec<(&'static str, AnyElement)>) -> gpui::Div {
+    let text = clipboard::text();
     div()
         .flex_none()
         .flex()
@@ -542,7 +554,7 @@ pub(super) fn render_clip_panel(item: &SearchItem, cx: &App) -> Option<AnyElemen
 }
 
 /// The space above the facts, where the entry itself is shown.
-fn content_box() -> gpui::Div {
+pub(super) fn content_box() -> gpui::Div {
     div().flex_1().min_h_0().overflow_hidden().flex().flex_col()
 }
 

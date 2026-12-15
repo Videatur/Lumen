@@ -15,8 +15,9 @@ env_logger.workspace = true
 futures.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
-# JPEG/PNG/WebP decoders are already built for GPUI; used for Wikipedia pictures.
-image = { workspace = true, features = ["jpeg", "png", "webp"] }
+# JPEG/PNG/WebP/GIF decoders are already built for GPUI; used for Wikipedia
+# pictures and the GIF grid.
+image = { workspace = true, features = ["jpeg", "png", "webp", "gif"] }
 log.workspace = true
 raw-window-handle.workspace = true
 lumen-core.workspace = true

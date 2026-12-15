@@ -14,8 +14,8 @@ use crate::file_date::{self, Period};
 use crate::file_filter::{FOLDER_PREFIX, FileKind};
 use crate::i18n::{self, CommandText, Lang};
 use crate::{
-    SnippetCommand, SystemCommand, clipboard, dictionary, flight, games, notes, stocks, timers,
-    wiki, world_clock,
+    SnippetCommand, SystemCommand, clipboard, days, dictionary, flight, games, notes, stocks,
+    timers, wiki, world_clock,
 };
 
 /// The built-in quicklinks: the keyword, then the text searched.
@@ -68,6 +68,7 @@ pub fn catalog(lang: Lang) -> Vec<Section> {
     sections.extend(other_sections(ui, kw, labels));
     sections.push(quicklinks_section(lang));
     sections.push(date_section(lang, labels));
+    sections.extend(days_section(lang));
 
     for section in &mut sections {
         section.entries.retain(|e| !e.words.is_empty());
@@ -156,8 +157,8 @@ fn launcher_sections(
     sections
 }
 
-/// Weather, world clock, dictionary, Wikipedia, flights, stocks and
-/// translation.
+/// Weather, world clock, dictionary, Wikipedia, flights, stocks,
+/// translation and maps.
 fn lookup_sections(
     kw: &'static i18n::Messages,
     lang: Lang,
@@ -235,6 +236,40 @@ fn lookup_sections(
     });
 
     sections.push(translate_section(lang));
+
+    let map = crate::maps::of(lang);
+    sections.push(Section {
+        icon: "📍",
+        title: crate::maps::text().section,
+        entries: around(
+            labels,
+            map.prefixes.iter().copied(),
+            map.suffixes.iter().copied(),
+            std::iter::empty(),
+        ),
+    });
+
+    sections.push(Section {
+        icon: "🎞️",
+        title: crate::gifs::SECTION,
+        entries: around(
+            labels,
+            crate::gifs::KEYWORDS.iter().copied(),
+            std::iter::empty(),
+            std::iter::empty(),
+        ),
+    });
+
+    sections.push(Section {
+        icon: "😀",
+        title: crate::emoji::SECTION,
+        entries: around(
+            labels,
+            crate::emoji::KEYWORDS.iter().copied(),
+            std::iter::empty(),
+            std::iter::empty(),
+        ),
+    });
 
     sections
 }
@@ -338,6 +373,54 @@ fn date_section(lang: Lang, labels: &'static KeywordsText) -> Section {
         title: ui.section,
         entries,
     }
+}
+
+/// Days until or since a date ("giorni al 25 dicembre").
+fn days_section(lang: Lang) -> Option<Section> {
+    let words = days::of(lang)?;
+    let phrases = |heads: &[&str], links: &[&str]| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let (Some(short), Some(link)) = (heads.last(), links.last()) else {
+            return out;
+        };
+        let mut push = |head: &str, link: &str| {
+            let sep = if link.ends_with('\'') { "" } else { " " };
+            let phrase = format!("{head} {link}{sep}{BLANK}");
+            if !out.contains(&phrase) {
+                out.push(phrase);
+            }
+        };
+        for head in heads {
+            push(head, link);
+        }
+        for link in links {
+            push(short, link);
+        }
+        out
+    };
+    let mut entries = vec![
+        Entry {
+            label: days::text().until_label,
+            words: phrases(words.until_heads, words.until_links),
+        },
+        Entry {
+            label: days::text().since_label,
+            words: phrases(words.since_heads, words.since_links),
+        },
+    ];
+    entries.push(Entry {
+        label: days::text().holidays_label,
+        words: words
+            .holidays
+            .iter()
+            .map(|(n, _, _)| (*n).to_owned())
+            .collect(),
+    });
+    Some(Section {
+        icon: "📆",
+        title: days::text().section,
+        entries,
+    })
 }
 
 /// A command: its name in the chosen language and its extra keywords.

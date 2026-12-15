@@ -188,7 +188,7 @@ pub struct ImageInfo {
     pub height: u32,
     /// Size of the PNG.
     pub bytes: u64,
-    /// [`fingerprint`] of the PNG; names its file.
+    /// FNV-1a fingerprint of the PNG; names its file.
     pub hash: u64,
 }
 

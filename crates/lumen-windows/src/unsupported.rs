@@ -129,6 +129,25 @@ pub fn make_floating(_hwnd: isize, _on_top: bool) {}
 /// Nothing to do off Windows.
 pub fn set_always_on_top(_hwnd: isize, _on_top: bool) {}
 
+/// Nothing to do off Windows.
+pub fn move_window_into(
+    _hwnd: isize,
+    _x: i32,
+    _y: i32,
+    _work: lumen_core::window_position::PixelRect,
+) {
+}
+
+/// No pointer off Windows.
+pub fn pointer_position() -> Option<(i32, i32)> {
+    None
+}
+
+/// No other programs to read off Windows.
+pub fn selected_text() -> Option<String> {
+    None
+}
+
 /// No sound off Windows.
 pub fn play_sound(_sound: &str, _looping: bool) {}
 
@@ -301,6 +320,23 @@ pub fn write_files(_: &[&str]) -> Result<()> {
     Err(Error::Unsupported(WHY))
 }
 
+pub fn write_gif(_: &str, _: &str, _: &str) -> Result<()> {
+    Err(Error::Unsupported(WHY))
+}
+
 pub fn app_display_name(_: &str) -> Option<String> {
+    None
+}
+
+/// The system's emoji font: none off Windows (every emoji is shown).
+pub struct EmojiFont;
+
+impl EmojiFont {
+    pub fn has(&self, _: char) -> bool {
+        true
+    }
+}
+
+pub fn emoji_font() -> Option<EmojiFont> {
     None
 }

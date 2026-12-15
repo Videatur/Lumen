@@ -71,8 +71,9 @@ enabled = true
 finnhub_key = ""            # optional free Finnhub key: adds the P/E of US stocks (empty = no P/E)
 
 [notes]
-hotkey = "alt+n"            # shows or hides the notes window; empty for none
+hotkey = "alt+n"            # opens a new note (hides the window when in front); empty for none
 always_on_top = true
+selected_text = true        # the shortcut starts the note with the selected text, beside the pointer
 
 [timers]
 hotkey = ""                 # shows or hides the timers window, e.g. "alt+t"; empty for none
@@ -91,6 +92,18 @@ enabled = true
 azure_key = ""              # optional Azure AI Translator key (free tier F0); empty = MyMemory only
 azure_region = ""           # region of the Azure resource, e.g. "westeurope"; empty for a global one
 mymemory_email = ""         # optional e-mail sent to MyMemory, which raises its daily limit
+
+[maps]                      # "map Colosseum", "where is Big Ben", or "map" + Tab, then the place
+enabled = true
+geoapify_key = ""           # free key from https://myprojects.geoapify.com (stored encrypted); empty = no maps
+
+[gifs]                      # like Raycast: "gifs cats" or "gifs" + Tab, then a grid of GIFs from GIPHY
+enabled = true
+giphy_key = ""              # free key from https://developers.giphy.com/dashboard (stored encrypted); empty = no GIFs
+
+[emoji]                     # like the Windows emoji panel: "emoji heart" or "emoji" + Tab, then a grid of emoji
+enabled = true
+skin_tone = "default"       # "default" (yellow), "light", "medium-light", "medium", "medium-dark", "dark"
 
 [quicklinks]                # like Raycast: "google cats" or "google" + Tab, then type and Enter
 enabled = true

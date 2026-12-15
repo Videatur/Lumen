@@ -34,6 +34,12 @@ pub struct Engine {
     weather: Option<WeatherProvider>,
     flights: bool,
     stocks: bool,
+    /// Places on a map (see [`Engine::with_maps`]).
+    maps: bool,
+    /// GIF search (see [`Engine::with_gifs`]).
+    gifs: bool,
+    /// Emoji search (see [`Engine::with_emoji`]).
+    emoji: bool,
     /// The games category: a keyword alone lists every game.
     games: bool,
     /// World clock, Wikipedia and dictionary result categories.
@@ -174,6 +180,9 @@ impl Engine {
             weather: None,
             flights: false,
             stocks: false,
+            maps: false,
+            gifs: false,
+            emoji: false,
             games: false,
             clock: true,
             wikipedia: true,
@@ -182,6 +191,59 @@ impl Engine {
             usage,
             max_per_section: max_per_section.max(1),
         }
+    }
+
+    /// Adds the places row (`mappa Colosseo`), reading the cache of
+    /// `service`, when the maps are on in `config`.
+    #[must_use]
+    pub fn with_maps(
+        mut self,
+        service: crate::maps::MapService,
+        config: &crate::maps::MapsConfig,
+    ) -> Self {
+        self.maps = config.enabled;
+        if config.enabled {
+            let provider =
+                crate::providers::MapsProvider::new(service, !config.geoapify_key.is_blank());
+            let at = 1.min(self.providers.len());
+            self.providers.insert(at, Box::new(provider));
+        }
+        self
+    }
+
+    /// Adds the GIF row (`gifs gatti`) when GIF search is on in `config`.
+    #[must_use]
+    pub fn with_gifs(mut self, config: &crate::gifs::GifsConfig) -> Self {
+        self.gifs = config.enabled;
+        if config.enabled {
+            let provider = crate::providers::GifsProvider::new(!config.giphy_key.is_blank());
+            let at = 1.min(self.providers.len());
+            self.providers.insert(at, Box::new(provider));
+        }
+        self
+    }
+
+    /// Whether `gifs` + Tab opens the GIF grid.
+    pub fn gifs_enabled(&self) -> bool {
+        self.gifs
+    }
+
+    /// Adds the emoji row (`emoji cuore`) when emoji search is on in
+    /// `config`.
+    #[must_use]
+    pub fn with_emoji(mut self, config: &crate::emoji::EmojiConfig) -> Self {
+        self.emoji = config.enabled;
+        if config.enabled {
+            let at = 1.min(self.providers.len());
+            self.providers
+                .insert(at, Box::new(crate::providers::EmojiProvider));
+        }
+        self
+    }
+
+    /// Whether `emoji` + Tab opens the emoji grid.
+    pub fn emoji_enabled(&self) -> bool {
+        self.emoji
     }
 
     /// Runs every synchronous provider. Results are sorted by descending
@@ -298,6 +360,11 @@ impl Engine {
         self.stocks.then(|| crate::stocks::parse_query(raw))?
     }
 
+    /// The place `raw` asks for (`mappa Colosseo`), if any.
+    pub fn place_query(&self, raw: &str) -> Option<crate::maps::PlaceQuery> {
+        self.maps.then(|| crate::maps::parse_query(raw))?
+    }
+
     /// The word `raw` asks the dictionary about (`definisci casa`), if any.
     pub fn dictionary_word(&self, raw: &str) -> Option<String> {
         self.dictionary
@@ -319,6 +386,12 @@ impl Engine {
         if has_frecency(item.kind) {
             self.usage.record(&item.id);
         }
+    }
+
+    /// Records the use of `id`, which is not a result (an emoji of the
+    /// grid, see [`crate::emoji::Catalog::frequent`]).
+    pub fn record_id(&mut self, id: &str) {
+        self.usage.record(id);
     }
 
     /// The frecency data, to be saved on disk.
@@ -354,6 +427,9 @@ fn has_frecency(kind: ItemKind) -> bool {
             | ItemKind::Weather
             | ItemKind::Flight
             | ItemKind::Stock
+            | ItemKind::Place
+            | ItemKind::Gif
+            | ItemKind::Emoji
             | ItemKind::Clock
             | ItemKind::Knowledge
             | ItemKind::Definition

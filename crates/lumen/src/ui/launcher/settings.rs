@@ -17,7 +17,7 @@
 //! ←→ on its first row choose the language of the words shown.
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, Context, Entity, Focusable as _, ScrollHandle,
+    AnimationExt as _, AnyElement, App, Context, Entity, Focusable as _, Point, ScrollHandle,
     SharedString, Task, Window, div, prelude::*, px,
 };
 use lumen_core::i18n::Lang;
@@ -83,7 +83,10 @@ pub(super) struct SettingsView {
     /// The last refused value, shown under its option.
     error: Option<(Setting, String)>,
     status: Option<Status>,
+    /// The options' list, kept on the selected option.
     scroll: ScrollHandle,
+    /// The categories' list, kept on the selected category.
+    categories_scroll: ScrollHandle,
     save_task: Option<Task<()>>,
     /// The language of the keywords listed (the interface one at first).
     keyword_lang: Lang,
@@ -104,6 +107,7 @@ impl SettingsView {
             error: None,
             status: None,
             scroll: ScrollHandle::new(),
+            categories_scroll: ScrollHandle::new(),
             save_task: None,
             keyword_lang: i18n::lang(),
             quicklink_form: None,
@@ -148,6 +152,19 @@ fn waits_for_restart(group: Group, cx: &App) -> bool {
     state::restart_needed(cx) && group.settings().any(Setting::needs_restart)
 }
 
+/// Scrolls `handle`'s list the least that shows its child `index`: the
+/// first and the last child bring the list's padding into view as well.
+/// The scroll happens when the list is next laid out.
+fn reveal(handle: &ScrollHandle, index: usize, last: bool) {
+    if index == 0 {
+        handle.set_offset(Point::default());
+    } else if last {
+        handle.scroll_to_bottom();
+    } else {
+        handle.scroll_to_item(index);
+    }
+}
+
 impl Launcher {
     pub(super) fn is_in_settings(&self) -> bool {
         self.settings.is_some()
@@ -155,6 +172,24 @@ impl Launcher {
 
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.settings = Some(SettingsView::new());
+        window.focus(&self.settings_focus, cx);
+        cx.notify();
+    }
+
+    /// Opens the settings on `group`, its first option selected (the
+    /// Geoapify key, from the row asking for one).
+    pub(crate) fn open_settings_at(
+        &mut self,
+        group: Group,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let mut view = SettingsView::new();
+        view.group = group;
+        view.selected = first_option(group);
+        view.pane = Pane::Options;
+        Self::scroll_to_group(&view);
+        self.settings = Some(view);
         window.focus(&self.settings_focus, cx);
         cx.notify();
     }
@@ -224,6 +259,7 @@ impl Launcher {
             view.scroll = ScrollHandle::new();
             view.error = None;
         }
+        Self::scroll_to_group(view);
         cx.notify();
     }
 
@@ -271,10 +307,36 @@ impl Launcher {
         self.focus_pane(pane, window, cx);
     }
 
+    /// Scrolls the options just enough to show the selected one, as the
+    /// arrows move it past the visible ones.
     fn scroll_to_selected(view: &SettingsView, rows: &[Row]) {
         if let Some(row) = rows.iter().position(|r| *r == view.selected) {
-            // After the category's title.
-            view.scroll.scroll_to_item(row + 1);
+            // The category's title is the first child: the first option
+            // shows it too.
+            let child = if row == 0 { 0 } else { row + 1 };
+            reveal(&view.scroll, child, row + 1 == rows.len());
+        }
+    }
+
+    /// Scrolls the categories just enough to show the selected one.
+    fn scroll_to_group(view: &SettingsView) {
+        if let Some(index) = Group::ALL.iter().position(|g| *g == view.group) {
+            reveal(
+                &view.categories_scroll,
+                index,
+                index + 1 == Group::ALL.len(),
+            );
+        }
+    }
+
+    /// Shows the selected option again once the options' rows come back
+    /// (after the quicklink form, or a deleted quicklink).
+    fn reveal_selected(&self, cx: &App) {
+        let Some(view) = &self.settings else {
+            return;
+        };
+        if view.quicklink_form.is_none() {
+            Self::scroll_to_selected(view, &rows(view.group, view.keyword_lang, cx));
         }
     }
 
@@ -604,6 +666,7 @@ impl Launcher {
                             .flex()
                             .flex_col()
                             .overflow_y_scroll()
+                            .track_scroll(&view.categories_scroll)
                             .border_r_1()
                             .border_color(theme::divider())
                             .children(categories),

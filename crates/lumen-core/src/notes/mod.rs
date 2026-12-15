@@ -391,6 +391,22 @@ impl NoteStore {
         })
     }
 
+    /// The notes of the launcher's list: not deleted nor blank, the most
+    /// recently changed first; with a query, only those whose title or
+    /// text matches it.
+    pub fn listed(&self, query: &str) -> Vec<Note> {
+        let query = crate::matcher::Query::parse(query);
+        self.active()
+            .into_iter()
+            .filter(|n| !n.is_blank())
+            .filter(|n| {
+                query.as_ref().is_none_or(|q| {
+                    crate::matcher::score(q, &n.title()).is_some() || text_matches(q, &n.text)
+                })
+            })
+            .collect()
+    }
+
     /// Finds the notes whose title (or, failing that, text) matches.
     pub fn search(&self, query: &crate::matcher::Query<'_>) -> Vec<(Note, u32)> {
         self.snapshot()
@@ -460,6 +476,34 @@ pub fn utc_time(unix_seconds: i64) -> Option<crate::preview::LocalTime> {
 /// Windows line ends become `\n`.
 pub fn normalize(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Longest text taken from a selection into a new note, in characters.
+pub const MAX_SELECTION_CHARS: usize = 100_000;
+
+/// The text selected in another program as the body of a new note: line
+/// ends made `\n`, NUL characters dropped, blank lines and spaces around
+/// it trimmed, cut at [`MAX_SELECTION_CHARS`]. `None` when nothing but
+/// white space is left.
+pub fn selection_text(selected: &str) -> Option<String> {
+    let text = normalize(selected).replace('\0', "");
+    // Leading spaces of the first line are kept (indented code), whole
+    // blank lines before it are not.
+    let start = text
+        .char_indices()
+        .take_while(|&(_, c)| c.is_whitespace())
+        .filter(|&(_, c)| c == '\n')
+        .last()
+        .map_or(0, |(i, _)| i + 1);
+    let text = text[start..].trim_end();
+    if text.trim_start().is_empty() {
+        return None;
+    }
+    let end = text
+        .char_indices()
+        .nth(MAX_SELECTION_CHARS)
+        .map_or(text.len(), |(i, _)| i);
+    Some(text[..end].to_owned())
 }
 
 /// A change to write to disk.
@@ -602,6 +646,22 @@ impl WindowGeometry {
 mod tests {
     use super::*;
     use crate::matcher::Query;
+
+    #[test]
+    fn selection_text_is_cleaned_up() {
+        assert_eq!(
+            selection_text("  \r\n\r\n  hello\r\nworld  \r\n\t"),
+            Some("  hello\nworld".into())
+        );
+        assert_eq!(selection_text("a\rb\0c"), Some("a\nbc".into()));
+        assert_eq!(selection_text(" \r\n\t "), None);
+        assert_eq!(selection_text(""), None);
+        let long = "è".repeat(MAX_SELECTION_CHARS + 10);
+        assert_eq!(
+            selection_text(&long).map(|t| t.chars().count()),
+            Some(MAX_SELECTION_CHARS)
+        );
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("lumen-notes-{name}-{}", std::process::id()));
@@ -777,5 +837,27 @@ mod tests {
         std::fs::write(&path, r#"{"x":0,"y":0,"width":0,"height":5}"#).unwrap();
         assert_eq!(WindowGeometry::load(&path), None);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn listed_filters_by_title_or_text_newest_first() {
+        let store = NoteStore::default();
+        let a = store.create(10);
+        store.set_text(&a.id, "# Spesa\nlatte", 11);
+        let b = store.create(20);
+        store.set_text(&b.id, "Viaggio\nBarcellona", 30);
+        let blank = store.create(40);
+        let ids = |q: &str| {
+            store
+                .listed(q)
+                .into_iter()
+                .map(|n| n.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(""), [b.id.clone(), a.id.clone()]);
+        assert_eq!(ids("latte"), std::slice::from_ref(&a.id));
+        assert_eq!(ids("viag"), std::slice::from_ref(&b.id));
+        assert!(!ids("").contains(&blank.id));
+        store.delete(&a.id, 50);
+        assert_eq!(ids(""), [b.id]);
     }
 }

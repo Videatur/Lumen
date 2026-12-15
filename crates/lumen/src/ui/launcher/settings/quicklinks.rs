@@ -6,7 +6,8 @@
 //! address; Tab and ↑↓ move between the fields, Enter saves, Esc cancels.
 
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, Focusable as _, Point, SharedString, Window, div, prelude::*,
+    px,
 };
 use lumen_core::quicklinks::{self, Builtin, Quicklink};
 use lumen_core::settings::Setting;
@@ -117,6 +118,8 @@ impl Launcher {
                 focused: 0,
                 error: None,
             });
+            // The form takes the rows' place, from the top.
+            view.scroll.set_offset(Point::default());
         }
         cx.notify();
     }
@@ -128,6 +131,7 @@ impl Launcher {
         {
             view.selected = form.editing.map_or(Row::QuicklinkAdd, Row::UserQuicklink);
             window.focus(&self.settings_focus, cx);
+            self.reveal_selected(cx);
             cx.notify();
         }
     }
@@ -211,6 +215,7 @@ impl Launcher {
             view.quicklink_form = None;
             view.selected = Row::UserQuicklink(position);
             window.focus(&self.settings_focus, cx);
+            self.reveal_selected(cx);
         }
         cx.notify();
     }
@@ -251,6 +256,7 @@ impl Launcher {
             } else {
                 Row::UserQuicklink(index.min(left - 1))
             };
+            self.reveal_selected(cx);
         }
         cx.notify();
     }

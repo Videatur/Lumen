@@ -226,6 +226,8 @@ pub struct SnippetText {
     pub editor_footer: &'static str,
 
     // The list.
+    /// Placeholder of the search bar while the list is shown.
+    pub search_placeholder: &'static str,
     pub manage_footer: &'static str,
     pub empty: &'static str,
     pub delete: &'static str,

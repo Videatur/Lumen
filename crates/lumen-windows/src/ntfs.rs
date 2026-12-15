@@ -20,14 +20,14 @@ use lumen_core::file_index::usn::{
 };
 use lumen_core::file_index::{IndexEvent, VolumeId};
 use lumen_core::{Error, Result};
-use windows::Win32::Foundation::{ERROR_HANDLE_EOF, GENERIC_READ, HANDLE};
+use windows::Win32::Foundation::{ERROR_HANDLE_EOF, ERROR_OPERATION_ABORTED, GENERIC_READ, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_BEGIN, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_FLAGS_AND_ATTRIBUTES,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
     OPEN_EXISTING, ReadFile, SetFilePointerEx,
 };
-use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::IO::{CancelIoEx, DeviceIoControl};
 use windows::Win32::System::Ioctl::{
     FSCTL_ENUM_USN_DATA, FSCTL_GET_NTFS_VOLUME_DATA, FSCTL_QUERY_USN_JOURNAL,
     FSCTL_READ_USN_JOURNAL, MFT_ENUM_DATA_V0, NTFS_VOLUME_DATA_BUFFER, READ_USN_JOURNAL_DATA_V0,
@@ -195,6 +195,15 @@ impl NtfsVolume {
         self.drive.root()
     }
 
+    /// Wakes [`Self::follow`] from its wait for the next change, which on a
+    /// quiet drive may never come; it then returns. Without effect while
+    /// nothing is being read: call it again until the thread has ended.
+    pub(crate) fn cancel(&self) {
+        // SAFETY: the handle is live; no OVERLAPPED means every pending
+        // request on it, whichever thread made it.
+        let _ = unsafe { CancelIoEx(raw(&self.handle), None) };
+    }
+
     fn query_journal(&self) -> Option<JournalCursor> {
         let mut out = vec![0u64; size_of::<USN_JOURNAL_DATA_V0>().div_ceil(8)];
         match ioctl::<()>(&self.handle, FSCTL_QUERY_USN_JOURNAL, None, &mut out) {
@@ -328,7 +337,8 @@ impl NtfsVolume {
     /// Lists every file and directory of the volume through `emit`, then
     /// returns where the change journal should be followed from. The
     /// modification times are read from the MFT at the same time and sent
-    /// in one block after the names, before the end of the scan.
+    /// in one block after the names, before the end of the scan. `None`:
+    /// there is nothing to follow (no journal, or `emit` asked to stop).
     pub(crate) fn scan(
         &self,
         emit: &mut dyn FnMut(Vec<IndexEvent>) -> bool,
@@ -340,7 +350,7 @@ impl NtfsVolume {
             root: self.root_id,
             path: self.drive.root(),
         }]) {
-            return Ok(cursor);
+            return Ok(None);
         }
         let (listed, times) = std::thread::scope(|scope| {
             let times = scope.spawn(|| self.read_times());
@@ -348,12 +358,12 @@ impl NtfsVolume {
             (listed, times.join())
         });
         if !listed? {
-            return Ok(cursor);
+            return Ok(None);
         }
         match times {
             Ok(Ok(times)) => {
                 if !emit(vec![IndexEvent::Times { volume, times }]) {
-                    return Ok(cursor);
+                    return Ok(None);
                 }
             }
             Ok(Err(err)) => log::warn!(
@@ -424,8 +434,9 @@ impl NtfsVolume {
     }
 
     /// Blocks forever, turning journal records into events. Returns when
-    /// `emit` returns false or the journal can no longer be read (it
-    /// wrapped or was deleted): the caller should then rescan.
+    /// `emit` returns false or [`Self::cancel`] is called; an error means the
+    /// journal can no longer be read (it wrapped or was deleted): the caller
+    /// should then rescan.
     pub(crate) fn follow(
         &self,
         mut cursor: JournalCursor,
@@ -452,13 +463,17 @@ impl NtfsVolume {
                 BytesToWaitFor: 1,
                 UsnJournalID: cursor.journal_id,
             };
-            let len = ioctl(
+            let len = match ioctl(
                 &self.handle,
                 FSCTL_READ_USN_JOURNAL,
                 Some(&request),
                 &mut buffer,
-            )
-            .map_err(|e| win_err("FSCTL_READ_USN_JOURNAL", &e))?;
+            ) {
+                Ok(len) => len,
+                // See `cancel`.
+                Err(err) if err.code() == ERROR_OPERATION_ABORTED.to_hresult() => return Ok(()),
+                Err(err) => return Err(win_err("FSCTL_READ_USN_JOURNAL", &err)),
+            };
             let bytes = as_bytes(&buffer, len);
             let Some(next) = bytes.get(..8) else {
                 return Err(Error::Platform("short USN journal read".into()));
@@ -520,7 +535,7 @@ impl NtfsVolume {
     pub(crate) fn run(&self, emit: &mut dyn FnMut(Vec<IndexEvent>) -> bool) -> Result<()> {
         loop {
             let Some(cursor) = self.scan(emit)? else {
-                return Ok(()); // indexed once, no journal to follow
+                return Ok(()); // indexed once, or stopped
             };
             match self.follow(cursor, emit) {
                 Ok(()) => return Ok(()),

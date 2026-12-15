@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use super::Provider;
 use crate::color::{COLOR_ID, Color};
 use crate::convert::{CONVERSION_ID, Converter};
+use crate::days::{self, DAYS_ID};
 use crate::matcher::Query;
 use crate::{Action, ItemKind, SearchItem, i18n};
 
@@ -175,6 +176,21 @@ impl Provider for CalculatorProvider {
                 kind: ItemKind::Calculator,
                 action: Action::CopyToClipboard(color.hex()),
                 secondary_action: Some(Action::CopyToClipboard(color.rgb())),
+                score: CALCULATOR_SCORE,
+            });
+            return;
+        }
+        // "days until 16 dec" = 1 day, "giorni a natale".
+        if self.math
+            && let Some(answer) = days::answer(query.text)
+        {
+            out.push(SearchItem {
+                id: DAYS_ID.to_owned(),
+                title: answer.result(),
+                subtitle: format!("{} =", answer.question()),
+                kind: ItemKind::Calculator,
+                action: Action::CopyToClipboard(answer.result()),
+                secondary_action: Some(Action::CopyToClipboard(answer.value())),
                 score: CALCULATOR_SCORE,
             });
             return;

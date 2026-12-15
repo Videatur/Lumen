@@ -70,6 +70,21 @@ impl UsageStore {
         entry.last_used = at;
     }
 
+    /// The ids starting with `prefix`, most used first (then most recently
+    /// used), at most `limit`.
+    pub fn top(&self, prefix: &str, limit: usize) -> Vec<&str> {
+        let mut found: Vec<(&str, &Entry)> = self
+            .entries
+            .iter()
+            .filter(|(id, _)| id.starts_with(prefix))
+            .map(|(id, entry)| (id.as_str(), entry))
+            .collect();
+        found.sort_unstable_by(|a, b| {
+            (b.1.count, b.1.last_used, a.0).cmp(&(a.1.count, a.1.last_used, b.0))
+        });
+        found.into_iter().take(limit).map(|(id, _)| id).collect()
+    }
+
     /// Score added to the result `id`: higher when used often and recently.
     pub fn boost(&self, id: &str) -> u32 {
         self.boost_at(id, now())

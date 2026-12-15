@@ -112,6 +112,9 @@ pub fn build(item: &SearchItem, details: Option<&FileDetails>) -> Preview {
         ItemKind::Weather => m.section_weather.to_owned(),
         ItemKind::Flight => crate::flight::text().section.to_owned(),
         ItemKind::Stock => crate::stocks::text().section.to_owned(),
+        ItemKind::Place => crate::maps::text().section.to_owned(),
+        ItemKind::Gif => crate::gifs::SECTION.to_owned(),
+        ItemKind::Emoji => crate::emoji::SECTION.to_owned(),
         ItemKind::Clock => crate::world_clock::text().section.to_owned(),
         ItemKind::Timer => crate::timers::text().section.to_owned(),
         ItemKind::Knowledge => crate::wiki::text().section.to_owned(),
@@ -147,6 +150,9 @@ pub fn build(item: &SearchItem, details: Option<&FileDetails>) -> Preview {
         | ItemKind::Weather
         | ItemKind::Flight
         | ItemKind::Stock
+        | ItemKind::Place
+        | ItemKind::Gif
+        | ItemKind::Emoji
         | ItemKind::Clock
         | ItemKind::Timer
         | ItemKind::Knowledge

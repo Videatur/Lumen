@@ -12,7 +12,7 @@
 //!   stored in a second arena only when it differs from the lower case,
 //!   and for ASCII names only as a bitmask of the upper-case letters
 //!   (one bit per character instead of a second copy);
-//! - entries are 32-byte plain structs in one `Vec`;
+//! - entries are 24-byte plain structs in one `Vec`;
 //! - ids map to entries through a dense array per volume indexed by MFT
 //!   record number (4 bytes per record) instead of a hash map;
 //! - after the initial scan, excluded folders (`WinSxS`, temp, ...) are
@@ -97,7 +97,7 @@ const DEAD: u8 = 2;
 const SAME_CASE: u8 = 4;
 /// ASCII name whose original spelling is the lower-case one with the
 /// characters marked in a bitmask upper-cased; `name_start` points at the
-/// mask (`name_len.div_ceil(8)` bytes, bit `i % 8` of byte `i / 8` = char `i`).
+/// mask (`lower_len.div_ceil(8)` bytes, bit `i % 8` of byte `i / 8` = char `i`).
 const CASE_MASK: u8 = 8;
 /// Directory depth limit when rebuilding paths; protects against cycles.
 const MAX_DEPTH: usize = 128;
@@ -108,9 +108,10 @@ const RARE_TERM_LIMIT: usize = 16 * 1024;
 const CANDIDATES_PER_RESULT: usize = 8;
 /// NTFS file ids: low 48 bits = MFT record number, high 16 = sequence.
 const RECORD_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
-/// Ids beyond this are not given a dense slot (protects against a huge
-/// allocation from a corrupt or non-NTFS id).
-const MAX_RECORD: u64 = 1 << 32;
+/// The sequence number follows the record number in an id.
+const SEQUENCE_SHIFT: u32 = 48;
+/// Bytes of the length stored before a name kept whole in `names`.
+const LEN_PREFIX: usize = size_of::<u16>();
 
 /// How much a buffer of `len` elements grows when full: doubling while
 /// the first scan fills it, then a few percent at a time.
@@ -128,9 +129,21 @@ fn reserve<T>(buffer: &mut Vec<T>, additional: usize, ready: bool) {
     }
 }
 
+/// Splits an id into record and sequence number; `None` for a record
+/// beyond 32 bits, which NTFS never has (a corrupt id: it would ask for
+/// a huge slot array).
+fn split_id(id: u64) -> Option<(u32, u16)> {
+    let record = u32::try_from(id & RECORD_MASK).ok()?;
+    let sequence = u16::try_from(id >> SEQUENCE_SHIFT).ok()?;
+    Some((record, sequence))
+}
+
+fn join_id(record: u32, sequence: u16) -> u64 {
+    u64::from(record) | (u64::from(sequence) << SEQUENCE_SHIFT)
+}
+
 fn record_of(id: u64) -> Option<usize> {
-    let record = id & RECORD_MASK;
-    (record < MAX_RECORD).then(|| usize::try_from(record).ok())?
+    usize::try_from(split_id(id)?.0).ok()
 }
 
 /// Approximate heap usage of the index.
@@ -172,14 +185,43 @@ impl std::fmt::Display for MemoryStats {
 
 #[derive(Debug, Clone, Copy)]
 struct Entry {
-    id: u64,
-    parent: u64,
+    /// The ids of the entry and of its parent, split (see [`split_id`])
+    /// so that they take 12 bytes instead of 16.
+    record: u32,
+    parent_record: u32,
+    sequence: u16,
+    parent_sequence: u16,
     lower_start: u32,
     name_start: u32,
     lower_len: u16,
-    name_len: u16,
     volume: VolumeId,
     flags: u8,
+}
+
+// Half a million entries and more: every byte here costs half a megabyte.
+const _: () = assert!(size_of::<Entry>() == 24);
+
+impl Entry {
+    fn id(&self) -> u64 {
+        join_id(self.record, self.sequence)
+    }
+
+    fn parent(&self) -> u64 {
+        join_id(self.parent_record, self.parent_sequence)
+    }
+}
+
+/// Bytes `entry` takes in the `names` arena: a bitmask, or a length and
+/// the name (0 for [`SAME_CASE`]).
+fn stored_len(entry: &Entry, names: &[u8]) -> usize {
+    if entry.flags & SAME_CASE != 0 {
+        0
+    } else if entry.flags & CASE_MASK != 0 {
+        usize::from(entry.lower_len).div_ceil(8)
+    } else {
+        let start = entry.name_start as usize;
+        LEN_PREFIX + usize::from(u16::from_le_bytes([names[start], names[start + 1]]))
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -199,7 +241,7 @@ pub struct FileIndex {
     names: Vec<u8>,
     entries: Vec<Entry>,
     /// Last modification of each entry (same index), in Unix seconds;
-    /// 0 when unknown. Kept apart so that `Entry` stays 32 bytes.
+    /// 0 when unknown. Kept apart: most searches never read it.
     modified: Vec<u32>,
     volumes: HashMap<VolumeId, Volume>,
     dead: usize,
@@ -328,7 +370,7 @@ impl FileIndex {
             if let Some(path) = self.path_of(entry)
                 && self.user_roots.contains(&path.to_lowercase())
             {
-                found.push((entry.volume, entry.id));
+                found.push((entry.volume, entry.id()));
             }
         }
         if found.len() < self.user_roots.len() {
@@ -344,14 +386,14 @@ impl FileIndex {
     /// The tier of everything inside the directory `index`.
     fn dir_tier(&self, index: usize) -> Option<Tier> {
         let entry = &self.entries[index];
-        if self.user_dirs.contains(&(entry.volume, entry.id)) {
+        if self.user_dirs.contains(&(entry.volume, entry.id())) {
             return Some(Tier::User);
         }
         let name = self.lower_name(entry);
         let at_root = self
             .volumes
             .get(&entry.volume)
-            .is_some_and(|v| v.root == entry.parent);
+            .is_some_and(|v| v.root == entry.parent());
         if let Some(place) = Place::of_dir(name, at_root) {
             return Some(Tier::Hideable(place));
         }
@@ -360,8 +402,8 @@ impl FileIndex {
         }
         // Fallback: `Users\<someone>\Downloads` and the like.
         if USER_DIRS.contains(&name) {
-            let profile = self.lookup(entry.volume, entry.parent)?;
-            let users = self.lookup(entry.volume, self.entries[profile].parent)?;
+            let profile = self.lookup(entry.volume, entry.parent())?;
+            let users = self.lookup(entry.volume, self.entries[profile].parent())?;
             if self.lower_name(&self.entries[users]) == "users" {
                 return Some(Tier::User);
             }
@@ -378,7 +420,7 @@ impl FileIndex {
             memo.resize(self.entries.len(), 0);
         }
         let mut chain: Vec<usize> = Vec::new();
-        let mut current = self.lookup(entry.volume, entry.parent);
+        let mut current = self.lookup(entry.volume, entry.parent());
         let mut tier = Tier::Normal;
         while let Some(index) = current {
             if let Some(known) = Tier::decode(memo[index]) {
@@ -394,7 +436,7 @@ impl FileIndex {
                 break;
             }
             let dir = &self.entries[index];
-            current = self.lookup(dir.volume, dir.parent);
+            current = self.lookup(dir.volume, dir.parent());
         }
         for index in chain {
             memo[index] = tier.encode();
@@ -446,7 +488,7 @@ impl FileIndex {
                 for (entry, modified) in self.entries.iter().zip(&mut self.modified) {
                     if entry.volume == volume
                         && *modified == 0
-                        && let Some(&time) = record_of(entry.id).and_then(|r| times.get(r))
+                        && let Some(&time) = times.get(entry.record as usize)
                     {
                         *modified = time;
                     }
@@ -488,7 +530,7 @@ impl FileIndex {
         let index = (slot as usize).checked_sub(1)?;
         // The full id (with sequence number) must match: a reused MFT
         // record is a different file.
-        (self.entries.get(index)?.id == id).then_some(index)
+        (self.entries.get(index)?.id() == id).then_some(index)
     }
 
     fn set_slot(&mut self, volume: VolumeId, id: u64, value: u32) {
@@ -525,12 +567,19 @@ impl FileIndex {
         {
             return;
         }
+        let (Some((record, sequence)), Some((parent_record, parent_sequence))) =
+            (split_id(id), split_id(parent))
+        else {
+            return;
+        };
         if let Some(index) = self.lookup(volume, id) {
             if modified == 0 {
                 modified = self.modified[index];
             }
             let old = self.entries[index];
-            if old.parent == parent && *self.name(&old) == *name && (old.flags & DIR != 0) == is_dir
+            if old.parent() == parent
+                && *self.name(&old) == *name
+                && (old.flags & DIR != 0) == is_dir
             {
                 self.modified[index] = modified;
                 return;
@@ -543,7 +592,7 @@ impl FileIndex {
             u32::try_from(self.lower.len()),
             u32::try_from(self.names.len()),
             u16::try_from(lower.len()),
-            u16::try_from(name.len()),
+            u16::try_from(name.len()), // checked above
             u32::try_from(self.entries.len() + 1),
         ) else {
             log::warn!("file index is full, ignoring {name}");
@@ -569,7 +618,8 @@ impl FileIndex {
             reserve(&mut self.names, mask.len(), ready);
             self.names.extend_from_slice(&mask);
         } else if !same_case {
-            reserve(&mut self.names, name.len(), ready);
+            reserve(&mut self.names, LEN_PREFIX + name.len(), ready);
+            self.names.extend_from_slice(&name_len.to_le_bytes());
             self.names.extend_from_slice(name.as_bytes());
         }
         if self.entries.len() == self.entries.capacity() {
@@ -587,12 +637,13 @@ impl FileIndex {
             flags |= CASE_MASK;
         }
         self.entries.push(Entry {
-            id,
-            parent,
+            record,
+            parent_record,
+            sequence,
+            parent_sequence,
             lower_start,
             name_start,
             lower_len,
-            name_len,
             volume,
             flags,
         });
@@ -646,7 +697,7 @@ impl FileIndex {
                     verdict = 2;
                     break;
                 }
-                current = self.lookup(entry.volume, entry.parent);
+                current = self.lookup(entry.volume, entry.parent());
                 if chain.len() > MAX_DEPTH {
                     break;
                 }
@@ -706,7 +757,7 @@ impl FileIndex {
             lower_end += len;
             if entry.flags & SAME_CASE == 0 {
                 let start = entry.name_start as usize;
-                let len = Self::stored_len(&entry);
+                let len = stored_len(&entry, &names);
                 names.copy_within(start..start + len, names_end);
                 entry.name_start = u32::try_from(names_end).unwrap_or(u32::MAX);
                 names_end += len;
@@ -716,7 +767,7 @@ impl FileIndex {
             kept += 1;
             self.set_slot(
                 entry.volume,
-                entry.id,
+                entry.id(),
                 u32::try_from(kept).unwrap_or(u32::MAX),
             );
         }
@@ -754,18 +805,6 @@ impl FileIndex {
         }
     }
 
-    /// Bytes an entry takes in the `names` arena (0 for [`SAME_CASE`]).
-    fn stored_len(entry: &Entry) -> usize {
-        let len = usize::from(entry.name_len);
-        if entry.flags & SAME_CASE != 0 {
-            0
-        } else if entry.flags & CASE_MASK != 0 {
-            len.div_ceil(8)
-        } else {
-            len
-        }
-    }
-
     /// The original spelling of an entry's name.
     fn name<'a>(&'a self, entry: &Entry) -> Cow<'a, str> {
         let lower = self.lower_name(entry);
@@ -773,7 +812,7 @@ impl FileIndex {
             return Cow::Borrowed(lower);
         }
         let start = entry.name_start as usize;
-        let stored = &self.names[start..start + Self::stored_len(entry)];
+        let stored = &self.names[start..start + stored_len(entry, &self.names)];
         if entry.flags & CASE_MASK != 0 {
             let name = lower
                 .bytes()
@@ -789,7 +828,7 @@ impl FileIndex {
             return Cow::Owned(name);
         }
         // Only whole `str`s are stored outside masks.
-        Cow::Borrowed(std::str::from_utf8(stored).unwrap_or(lower))
+        Cow::Borrowed(std::str::from_utf8(&stored[LEN_PREFIX..]).unwrap_or(lower))
     }
 
     fn lower_name(&self, entry: &Entry) -> &str {
@@ -802,7 +841,7 @@ impl FileIndex {
     fn path_of(&self, entry: &Entry) -> Option<String> {
         let volume = self.volumes.get(&entry.volume)?;
         let mut parts = vec![self.name(entry)];
-        let mut parent = entry.parent;
+        let mut parent = entry.parent();
         for _ in 0..MAX_DEPTH {
             if parent == volume.root {
                 let mut path = volume.path.trim_end_matches('\\').to_owned();
@@ -814,7 +853,7 @@ impl FileIndex {
             }
             let ancestor = &self.entries[self.lookup(entry.volume, parent)?];
             parts.push(self.name(ancestor));
-            parent = ancestor.parent;
+            parent = ancestor.parent();
         }
         None
     }
@@ -906,7 +945,7 @@ impl FileIndex {
             })
             .filter(|e| e.flags & (DIR | DEAD) == DIR)
             .find(|e| self.path_of(e).is_some_and(|p| p.to_lowercase() == wanted))
-            .map(|e| (e.volume, e.id))
+            .map(|e| (e.volume, e.id()))
     }
 
     /// Whether `entry` lies below the directory `scope` (at any depth).
@@ -920,7 +959,7 @@ impl FileIndex {
             memo.resize(self.entries.len(), 0);
         }
         let mut chain: Vec<usize> = Vec::new();
-        let mut parent = entry.parent;
+        let mut parent = entry.parent();
         let inside = loop {
             if parent == scope.1 {
                 break true;
@@ -937,7 +976,7 @@ impl FileIndex {
             if chain.len() > MAX_DEPTH {
                 break false;
             }
-            parent = self.entries[index].parent;
+            parent = self.entries[index].parent();
         };
         for index in chain {
             memo[index] = if inside { 1 } else { 2 };

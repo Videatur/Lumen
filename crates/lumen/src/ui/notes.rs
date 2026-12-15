@@ -1,13 +1,14 @@
 //! The notes window: one note at a time, written in Markdown, in a window
-//! that floats above the others (like Raycast Notes). It is shown and
-//! hidden by its own global shortcut, or opened from the launcher ("Create
-//! a note", a note found by its title).
+//! that floats above the others (like Raycast Notes). Its global shortcut
+//! opens a new note (holding the text selected in the program in front,
+//! beside the mouse pointer) and hides the window when it is in front; the
+//! launcher opens it too ("Create a note", a note found by its title).
 //!
 //! <kbd>Ctrl</kbd>+<kbd>N</kbd> starts a new note, <kbd>Ctrl</kbd>+<kbd>P</kbd>
 //! lists the notes (and the recently deleted ones) to open, restore or
 //! delete one. Notes are saved as they are typed.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     Action, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding,
@@ -17,6 +18,7 @@ use gpui::{
 };
 use lumen_core::notes::markdown::Block;
 use lumen_core::notes::{self, Note, WindowGeometry};
+use lumen_core::window_position::{self, PixelRect, Placement};
 use lumen_core::{Config, i18n, matcher};
 
 use super::note_editor::{self, EditorChanged, NoteEditor};
@@ -57,6 +59,9 @@ const BROWSER_HEADER_HEIGHT: f32 = 28.;
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 /// Pause after a move or resize before the window's place is written.
 const GEOMETRY_DELAY: Duration = Duration::from_millis(500);
+/// After the window is put beside the pointer, moves are its own for this
+/// long, and not remembered as the user's place for it.
+const PLACEMENT_SETTLE: Duration = Duration::from_secs(1);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -78,35 +83,73 @@ pub enum Target {
     Last,
     /// A new, empty note.
     New,
+    /// A new note holding this text (selected in another program).
+    Text(String),
     /// The note with this id.
     Note(String),
 }
 
-/// Shows the notes window, or closes it if it has the focus (the notes
-/// shortcut).
-pub fn toggle(cx: &mut App) {
-    let notes = &cx.global::<AppState>().notes;
-    if notes.opening {
+/// The notes shortcut: hides the window when it is in front, else opens a
+/// new note. With the option `notes.selected_text`, the text selected in
+/// the program in front goes into the note, and the window opens beside
+/// the mouse pointer.
+pub fn on_hotkey(cx: &mut App) {
+    let state = cx.global::<AppState>();
+    if state.notes.opening || state.notes.capturing {
         return;
     }
-    if let Some(window) = notes.window {
+    let use_selection = state.config.notes.selected_text;
+    if let Some(window) = state.notes.window {
         let closed = window.update(cx, |view, window, cx| {
-            if window.is_window_active() {
+            let active = window.is_window_active();
+            if active {
                 view.close(window, cx);
-            } else {
-                window.activate_window();
-                window.focus(&view.editor.focus_handle(cx), cx);
             }
+            active
         });
-        if closed.is_ok() {
+        if matches!(closed, Ok(true)) {
             return;
         }
     }
-    open(Target::Last, cx);
+    if !use_selection {
+        open(Target::New, cx);
+        return;
+    }
+    // Where the pointer is now, not once the program has answered.
+    let pointer = lumen_windows::pointer_position();
+    cx.global_mut::<AppState>().notes.capturing = true;
+    let (tx, rx) = futures::channel::oneshot::channel();
+    // Its own thread: UI Automation and the copy may wait on the program.
+    let spawned = std::thread::Builder::new()
+        .name("selected-text".into())
+        .spawn(move || {
+            let _ = tx.send(lumen_windows::selected_text());
+        });
+    if let Err(err) = spawned {
+        log::warn!("cannot read the selected text: {err}");
+    }
+    cx.spawn(async move |cx| {
+        let selected = rx.await.ok().flatten();
+        let text = selected.as_deref().and_then(notes::selection_text);
+        cx.update(|cx| {
+            cx.global_mut::<AppState>().notes.capturing = false;
+            match text {
+                Some(text) => open_at(Target::Text(text), pointer, cx),
+                None => open(Target::New, cx),
+            }
+        });
+    })
+    .detach();
 }
 
 /// Shows the notes window on `target`.
 pub fn open(target: Target, cx: &mut App) {
+    open_at(target, None, cx);
+}
+
+/// Shows the notes window on `target`, beside the mouse pointer at
+/// `pointer` (physical pixels) if given, else where it is or was.
+fn open_at(target: Target, pointer: Option<(i32, i32)>, cx: &mut App) {
     super::refresh_theme(cx);
     let notes = &mut cx.global_mut::<AppState>().notes;
     if notes.opening {
@@ -116,6 +159,9 @@ pub fn open(target: Target, cx: &mut App) {
     if let Some(window) = notes.window {
         let shown = window.update(cx, |view, window, cx| {
             view.show(&target, window, cx);
+            if let Some(pointer) = pointer {
+                view.move_beside(pointer, window);
+            }
             window.activate_window();
         });
         if shown.is_ok() {
@@ -123,7 +169,16 @@ pub fn open(target: Target, cx: &mut App) {
         }
     }
     cx.global_mut::<AppState>().notes.opening = true;
-    let (bounds, display_id) = initial_bounds(cx);
+    let beside = pointer.and_then(|pointer| {
+        let size = saved_geometry().map_or((DEFAULT_WIDTH, DEFAULT_HEIGHT), |g| {
+            (g.width.max(MIN_WIDTH), g.height.max(MIN_HEIGHT))
+        });
+        beside_pointer(pointer, size)
+    });
+    let (bounds, display_id) = match &beside {
+        Some((placement, _)) => placement_bounds(placement, cx),
+        None => initial_bounds(cx),
+    };
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id,
@@ -157,6 +212,12 @@ pub fn open(target: Target, cx: &mut App) {
                     let _ = handle.update(cx, |view, window, cx| {
                         if let Some(hwnd) = super::raw_hwnd(window) {
                             lumen_windows::make_floating(hwnd, on_top);
+                            // Exactly there, in physical pixels.
+                            if let Some((placement, work)) = beside {
+                                view.mark_placed();
+                                let at = placement.position;
+                                lumen_windows::move_window_into(hwnd, at.x, at.y, work);
+                            }
                         }
                         if let Some(target) = &pending {
                             view.show(target, window, cx);
@@ -185,14 +246,49 @@ pub fn apply_always_on_top(cx: &mut App) {
     }
 }
 
+/// Where the user last left the window.
+fn saved_geometry() -> Option<WindowGeometry> {
+    Config::notes_window_path()
+        .as_deref()
+        .and_then(WindowGeometry::load)
+}
+
+/// Where a window of `width` × `height` logical pixels goes beside the
+/// pointer, and the work area of that pointer's monitor.
+fn beside_pointer(
+    (x, y): (i32, i32),
+    (width, height): (f32, f32),
+) -> Option<(Placement, PixelRect)> {
+    let monitors = lumen_windows::monitors();
+    let work = window_position::monitor_at(x, y, &monitors)?.work_area;
+    let placement = window_position::beside_pointer(x, y, width, height, &monitors)?;
+    Some((placement, work))
+}
+
+/// The bounds of a new window at `placement`, in the logical pixels of its
+/// display (physical pixels divided by that display's scale).
+fn placement_bounds(
+    placement: &Placement,
+    cx: &App,
+) -> (Bounds<gpui::Pixels>, Option<gpui::DisplayId>) {
+    let size = saved_geometry().map_or(size(px(DEFAULT_WIDTH), px(DEFAULT_HEIGHT)), |g| {
+        size(px(g.width.max(MIN_WIDTH)), px(g.height.max(MIN_HEIGHT)))
+    });
+    #[allow(clippy::cast_precision_loss, reason = "screen coordinates")]
+    let origin = point(
+        px(placement.position.x as f32 / placement.scale),
+        px(placement.position.y as f32 / placement.scale),
+    );
+    let display = gpui::DisplayId::new(placement.monitor);
+    let known = cx.displays().iter().any(|d| d.id() == display);
+    (Bounds::new(origin, size), known.then_some(display))
+}
+
 /// Where the window was last, if that is still on a display; else the
 /// centre of the primary display. GPUI's logical pixels are per display
 /// (physical pixels divided by its scale), so the display goes with them.
 fn initial_bounds(cx: &App) -> (Bounds<gpui::Pixels>, Option<gpui::DisplayId>) {
-    let saved = Config::notes_window_path()
-        .as_deref()
-        .and_then(WindowGeometry::load);
-    if let Some(g) = saved {
+    if let Some(g) = saved_geometry() {
         let bounds = Bounds::new(
             point(px(g.x), px(g.y)),
             size(px(g.width.max(MIN_WIDTH)), px(g.height.max(MIN_HEIGHT))),
@@ -250,6 +346,9 @@ pub struct NotesWindow {
     /// The editor has text not yet given to the store.
     dirty: bool,
     geometry_task: Option<Task<()>>,
+    /// When the window was last put beside the pointer: its own moves
+    /// then are not the user's place for it.
+    placed_at: Option<Instant>,
     focus: FocusHandle,
     /// The heading levels, opened from the toolbar.
     heading_menu: bool,
@@ -290,6 +389,7 @@ impl NotesWindow {
             save_task: None,
             dirty: false,
             geometry_task: None,
+            placed_at: None,
             focus: cx.focus_handle(),
             heading_menu: false,
             _subscriptions: subscriptions,
@@ -304,7 +404,7 @@ impl NotesWindow {
         let note = match target {
             Target::Note(id) => store.get(id).filter(|n| !n.is_deleted()),
             Target::Last => store.last_opened(),
-            Target::New => None,
+            Target::New | Target::Text(_) => None,
         };
         if let Some(note) = &note
             && self.note_id.as_deref() == Some(note.id.as_str())
@@ -337,7 +437,36 @@ impl NotesWindow {
         {
             saver.save_index(&notes.store);
         }
+        if let Target::Text(text) = target {
+            self.editor
+                .update(cx, |editor, cx| editor.set_text(text, cx));
+            self.dirty = true;
+            self.flush(cx);
+        }
         cx.notify();
+    }
+
+    /// The window is about to be put beside the pointer.
+    fn mark_placed(&mut self) {
+        self.placed_at = Some(Instant::now());
+        // A move to remember before this one is forgotten with it.
+        self.geometry_task = None;
+    }
+
+    /// Moves the open window beside the pointer at `pointer`.
+    fn move_beside(&mut self, pointer: (i32, i32), window: &Window) {
+        let Some(hwnd) = super::raw_hwnd(window) else {
+            return;
+        };
+        let size = window.bounds().size;
+        let Some((placement, work)) =
+            beside_pointer(pointer, (size.width.into(), size.height.into()))
+        else {
+            return;
+        };
+        self.mark_placed();
+        let at = placement.position;
+        lumen_windows::move_window_into(hwnd, at.x, at.y, work);
     }
 
     /// Writes the note being left, or forgets it if it is empty.
@@ -388,6 +517,12 @@ impl NotesWindow {
     fn schedule_geometry_save(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let bounds = window.bounds();
         if window.is_maximized() || window.is_fullscreen() {
+            return;
+        }
+        if self
+            .placed_at
+            .is_some_and(|placed| placed.elapsed() < PLACEMENT_SETTLE)
+        {
             return;
         }
         self.geometry_task = Some(cx.spawn(async move |_, cx| {

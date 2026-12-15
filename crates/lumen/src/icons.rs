@@ -1,6 +1,8 @@
-//! Application and file icons, loaded off the UI thread and cached for the
-//! life of the process, so a result's icon is fetched from the shell once.
+//! Application and file icons, loaded off the UI thread and cached, so a
+//! result's icon is fetched from the shell once; past a limit the images
+//! shown longest ago are dropped.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -10,18 +12,28 @@ use lumen_core::platform::IconImage;
 
 use crate::state::AppState;
 
-/// Icons kept in memory (about 4 KB each at 100 % scaling). Past this the
-/// cache starts over; visible icons are simply loaded again.
+/// Icons kept in memory (about 4 KB each at 100 % scaling).
 const CAPACITY: usize = 512;
-/// Large preview pictures kept (up to 256 KB each).
+/// Large preview pictures kept.
 const PREVIEW_CAPACITY: usize = 24;
+/// Pixels kept by each cache, in bytes: a map or a picture of the
+/// clipboard takes megabytes, so counting the images is not enough.
+const MAX_BYTES: usize = 12 * 1024 * 1024;
+
+struct Cached {
+    /// `None`: the item has no icon of its own and keeps its glyph.
+    image: Option<Arc<RenderImage>>,
+    bytes: usize,
+    /// When it was last shown, on the cache's clock.
+    used: Cell<u64>,
+}
 
 #[derive(Default)]
 pub struct IconCache {
-    /// `None`: the item has no icon of its own and keeps its glyph.
-    loaded: HashMap<String, Option<Arc<RenderImage>>>,
+    loaded: HashMap<String, Cached>,
     loading: HashSet<String>,
     capacity: usize,
+    clock: Cell<u64>,
 }
 
 /// Small list icons and large preview pictures, cached separately.
@@ -48,18 +60,48 @@ impl IconCache {
     }
 
     pub fn get(&self, source: &str) -> Option<Arc<RenderImage>> {
-        self.loaded.get(source)?.clone()
+        let cached = self.loaded.get(source)?;
+        cached.used.set(self.tick());
+        cached.image.clone()
     }
 
-    /// Stores loaded icons; returns the images evicted to make room.
+    fn tick(&self) -> u64 {
+        let now = self.clock.get() + 1;
+        self.clock.set(now);
+        now
+    }
+
+    /// Stores loaded icons; returns the images evicted to make room: those
+    /// shown longest ago, never the ones just loaded.
     fn insert(&mut self, icons: Vec<(String, Option<Arc<RenderImage>>)>) -> Vec<Arc<RenderImage>> {
         let mut evicted = Vec::new();
-        if self.loaded.len() + icons.len() > self.capacity {
-            evicted.extend(self.loaded.drain().filter_map(|(_, image)| image));
-        }
+        let now = self.tick();
         for (source, image) in icons {
             self.loading.remove(&source);
-            self.loaded.insert(source, image);
+            let bytes = image
+                .as_ref()
+                .and_then(|image| image.as_bytes(0))
+                .map_or(0, <[u8]>::len);
+            let cached = Cached {
+                image,
+                bytes,
+                used: Cell::new(now),
+            };
+            evicted.extend(self.loaded.insert(source, cached).and_then(|old| old.image));
+        }
+        let mut total: usize = self.loaded.values().map(|cached| cached.bytes).sum();
+        while self.loaded.len() > self.capacity || total > MAX_BYTES {
+            let oldest = self
+                .loaded
+                .iter()
+                .filter(|(_, cached)| cached.used.get() < now)
+                .min_by_key(|(_, cached)| cached.used.get())
+                .map(|(source, _)| source.clone());
+            let Some(cached) = oldest.and_then(|source| self.loaded.remove(&source)) else {
+                break; // only the images just loaded are left
+            };
+            total -= cached.bytes;
+            evicted.extend(cached.image);
         }
         evicted
     }
@@ -161,6 +203,37 @@ pub fn request_png(
     store(work, preview, cx);
 }
 
+/// Stores the picture `make` draws (RGBA, such as the map of a place) in
+/// the preview cache under `source`, made off the UI thread, unless it is
+/// there already or being made. `None` is cached too: it is not tried
+/// again until it makes room for others.
+pub fn request_rgba(
+    source: String,
+    make: impl FnOnce() -> Option<RgbaImage> + Send + 'static,
+    cx: &mut App,
+) {
+    let cache = &mut cx.global_mut::<AppState>().images.previews;
+    if cache.loaded.contains_key(&source) || !cache.loading.insert(source.clone()) {
+        return;
+    }
+    let work = cx.background_executor().spawn(async move {
+        let image = make().map(|mut image| {
+            for pixel in image.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
+            Arc::new(RenderImage::new([Frame::new(image)]))
+        });
+        vec![(source, image)]
+    });
+    store(work, true, cx);
+}
+
+/// Whether the preview cache holds (or is making) `source`.
+pub fn has_preview(source: &str, cx: &App) -> bool {
+    let cache = &cx.global::<AppState>().images.previews;
+    cache.loaded.contains_key(source) || cache.loading.contains(source)
+}
+
 /// Caches the images `work` loads, then repaints the launcher.
 fn store(work: gpui::Task<Vec<(String, Option<Arc<RenderImage>>)>>, preview: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
@@ -212,4 +285,58 @@ fn decode_fitting(bytes: &[u8], size: u32) -> Option<Arc<RenderImage>> {
         pixel.0.swap(0, 2);
     }
     Some(Arc::new(RenderImage::new([Frame::new(image)])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(edge: u32) -> Arc<RenderImage> {
+        Arc::new(RenderImage::new([Frame::new(RgbaImage::new(edge, edge))]))
+    }
+
+    #[test]
+    fn the_icons_shown_longest_ago_make_room() {
+        let mut cache = IconCache::with_capacity(2);
+        assert!(
+            cache
+                .insert(vec![("a".into(), Some(picture(1)))])
+                .is_empty()
+        );
+        assert!(cache.insert(vec![("b".into(), None)]).is_empty());
+        assert!(cache.get("a").is_some());
+        // "b" was used before "a"; it has no image to hand back.
+        assert!(
+            cache
+                .insert(vec![("c".into(), Some(picture(1)))])
+                .is_empty()
+        );
+        assert!(cache.loaded.contains_key("a") && !cache.loaded.contains_key("b"));
+        assert_eq!(cache.insert(vec![("d".into(), Some(picture(1)))]).len(), 1);
+        assert!(cache.loaded.contains_key("c") && cache.loaded.contains_key("d"));
+    }
+
+    #[test]
+    fn large_pictures_are_limited_by_size() {
+        let mut cache = IconCache::with_capacity(PREVIEW_CAPACITY);
+        // 4 MB each: three fit.
+        for source in ["a", "b", "c"] {
+            assert!(
+                cache
+                    .insert(vec![(source.into(), Some(picture(1024)))])
+                    .is_empty()
+            );
+        }
+        assert_eq!(
+            cache.insert(vec![("d".into(), Some(picture(1024)))]).len(),
+            1
+        );
+        assert!(!cache.loaded.contains_key("a"));
+        // One larger than the limit is still kept: it is on screen.
+        assert_eq!(
+            cache.insert(vec![("e".into(), Some(picture(2048)))]).len(),
+            3
+        );
+        assert!(cache.get("e").is_some());
+    }
 }

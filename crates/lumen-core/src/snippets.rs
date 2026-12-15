@@ -109,6 +109,25 @@ impl SnippetStore {
             .clone()
     }
 
+    /// The snippets whose name matches `query`, or whose code holds all
+    /// its words (ignoring case), by name; all of them for an empty query.
+    pub fn matching(&self, query: &str) -> Vec<Snippet> {
+        let parsed = crate::matcher::Query::parse(query);
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        self.snapshot()
+            .iter()
+            .filter(|s| {
+                parsed.as_ref().is_none_or(|q| {
+                    crate::matcher::score(q, &s.name).is_some() || {
+                        let code = s.code.to_lowercase();
+                        words.iter().all(|w| code.contains(w.as_str()))
+                    }
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Number of snippets.
     pub fn len(&self) -> usize {
         self.snapshot().len()
@@ -242,5 +261,24 @@ mod tests {
         assert_eq!(loaded.get("query").unwrap().code, "SELECT *\nFROM t;");
         std::fs::remove_dir_all(dir).unwrap();
         assert!(SnippetStore::load(&path).is_empty());
+    }
+    #[test]
+    fn matching_finds_name_or_code() {
+        let store = SnippetStore::default();
+        store
+            .upsert(None, "Firma", "Cordiali saluti\nMario")
+            .unwrap();
+        store.upsert(None, "sql", "SELECT * FROM t").unwrap();
+        let names = |q: &str| {
+            store
+                .matching(q)
+                .into_iter()
+                .map(|s| s.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(""), ["Firma", "sql"]);
+        assert_eq!(names("fir"), ["Firma"]);
+        assert_eq!(names("select from"), ["sql"]);
+        assert!(names("nulla").is_empty());
     }
 }

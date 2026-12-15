@@ -23,8 +23,10 @@
 //! | Alarm sound          | `PlaySoundW` (sound scheme alias or `%SystemRoot%\Media\*.wav`)    |
 //! | Window position      | `WM_EXITSIZEMOVE`, `EnumDisplayMonitors`, `GetDpiForMonitor`       |
 //! | Settings pages       | `AllSystemSettings_*.xml` + `SHLoadIndirectString`                 |
+//! | Selected text        | UI Automation `TextPattern`, else `SendInput` Ctrl+C and the clipboard put back |
 //! | Clipboard history    | `AddClipboardFormatListener`, DPAPI (`CryptProtectData`), `SendInput` |
 //! | Installed games      | Launchers' manifests and registry keys, `PackageFamilyNameFromId`  |
+//! | Emoji glyphs         | DirectWrite `IDWriteFont::HasCharacter` (Segoe UI Emoji)           |
 //! | Pick Color           | `BitBlt(CAPTUREBLT)` snapshot, full-screen popup, `StretchBlt` loupe |
 //!
 //! On other platforms the same types exist but return
@@ -45,6 +47,8 @@ mod color_picker;
 mod com;
 #[cfg(windows)]
 mod elevation;
+#[cfg(windows)]
+mod emoji_font;
 #[cfg(windows)]
 mod executor;
 #[cfg(windows)]
@@ -76,6 +80,8 @@ mod pipe;
 #[cfg(windows)]
 mod secure;
 #[cfg(windows)]
+mod selection;
+#[cfg(windows)]
 mod service;
 #[cfg(windows)]
 mod single_instance;
@@ -101,18 +107,20 @@ pub use autostart::{AUTOSTART_ARG, set_launch_at_startup};
 #[cfg(windows)]
 pub use clipboard::{
     ClipboardMonitor, DpapiProtector, Pasted, foreground_window, paste_into, write_files,
-    write_image,
+    write_gif, write_image,
 };
 #[cfg(windows)]
 pub use color_picker::pick_color;
 #[cfg(windows)]
 pub use elevation::is_elevated;
 #[cfg(windows)]
+pub use emoji_font::{EmojiFont, emoji_font};
+#[cfg(windows)]
 pub use executor::ShellExecutor;
 #[cfg(windows)]
 pub use file_index::{HELPER_ARG, WindowsFileIndex, run_index_helper};
 #[cfg(windows)]
-pub use floating::{make_floating, set_always_on_top};
+pub use floating::{make_floating, move_window_into, set_always_on_top};
 #[cfg(windows)]
 pub use frame::{on_window_moved, remove_window_frame};
 #[cfg(windows)]
@@ -139,6 +147,8 @@ pub use monitors::monitors;
 #[cfg(windows)]
 pub use secure::{harden_dll_search, service_log_dir};
 #[cfg(windows)]
+pub use selection::{pointer_position, selected_text};
+#[cfg(windows)]
 pub use service::{SERVICE_ARG, run_service};
 #[cfg(windows)]
 pub use single_instance::SingleInstance;
@@ -155,13 +165,14 @@ pub use windows_search::WindowsSearch;
 mod unsupported;
 #[cfg(not(windows))]
 pub use unsupported::{
-    AUTOSTART_ARG, ClipboardMonitor, DpapiProtector, HELPER_ARG, HotkeyListener, INSTALL_ARG,
-    Pasted, SERVICE_ARG, Setup, ShellAppDiscovery, ShellExecutor, ShellFileInspector,
+    AUTOSTART_ARG, ClipboardMonitor, DpapiProtector, EmojiFont, HELPER_ARG, HotkeyListener,
+    INSTALL_ARG, Pasted, SERVICE_ARG, Setup, ShellAppDiscovery, ShellExecutor, ShellFileInspector,
     ShellIconLoader, SingleInstance, TrayCommand, TrayIcon, UNINSTALL_ARG, WinHttpClient,
     WindowsFileIndex, WindowsGameCatalog, WindowsSearch, WindowsSettingsCatalog, app_display_name,
-    foreground_window, harden_dll_search, is_elevated, is_installed_copy, launch_installed,
-    local_time_of, make_floating, message, monitors, on_window_moved, paste_into, pick_color,
-    play_sound, remove_window_frame, run_index_helper, run_install, run_service, run_uninstall,
-    service_log_dir, set_always_on_top, set_launch_at_startup, settings_icons_font, setup_action,
-    stop_sound, system_uses_light_theme, write_files, write_image,
+    emoji_font, foreground_window, harden_dll_search, is_elevated, is_installed_copy,
+    launch_installed, local_time_of, make_floating, message, monitors, move_window_into,
+    on_window_moved, paste_into, pick_color, play_sound, pointer_position, remove_window_frame,
+    run_index_helper, run_install, run_service, run_uninstall, selected_text, service_log_dir,
+    set_always_on_top, set_launch_at_startup, settings_icons_font, setup_action, stop_sound,
+    system_uses_light_theme, write_files, write_gif, write_image,
 };
