@@ -67,6 +67,8 @@ pub struct Day {
     pub precipitation: Option<u8>,
     pub max: f64,
     pub min: f64,
+    /// Some hours spread over the day.
+    pub hours: Vec<Hour>,
 }
 
 impl Hour {

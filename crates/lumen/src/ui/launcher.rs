@@ -2150,7 +2150,11 @@ impl Launcher {
                     .font_weight(gpui::FontWeight::LIGHT)
                     .child(weather::format_temperature(temperature)),
             );
-        let hours = Self::render_hours(w);
+        // Today keeps "now" and the next hours.
+        let hours = Self::render_hours(match day {
+            Some(i) if i > 0 => &w.days[i].hours,
+            _ => &w.hours,
+        });
         let days = Self::render_days(w, day);
         let rule = || div().h(px(1.)).flex_none().mx_5().bg(theme::divider());
         div()
@@ -2172,12 +2176,13 @@ impl Launcher {
             )
     }
 
-    fn render_hours(w: &Weather) -> impl IntoElement + use<> {
+    fn render_hours(hours: &[weather::Hour]) -> impl IntoElement + use<> {
         div()
             .mx_3()
             .py_2()
             .flex()
-            .children(w.hours.iter().enumerate().map(|(i, hour)| {
+            .children(hours.iter().map(|hour| {
+                let is_now = hour.hour.is_none();
                 div()
                     .flex_1()
                     .flex()
@@ -2187,8 +2192,8 @@ impl Launcher {
                     .child(
                         div()
                             .text_size(px(12.))
-                            .when(i == 0, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
-                            .when(i > 0, |d| d.text_color(theme::muted()))
+                            .when(is_now, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+                            .when(!is_now, |d| d.text_color(theme::muted()))
                             .child(hour.label()),
                     )
                     .child(

@@ -14,6 +14,8 @@ use crate::util::percent_encode;
 const DAYS: usize = 7;
 /// Hours after the current one in the panel.
 const HOURS: usize = 6;
+/// Hours shown for a day other than today, spread over it.
+const DAY_HOURS: [u8; 7] = [3, 6, 9, 12, 15, 18, 21];
 
 pub(super) fn geocoding_url(place: &str) -> String {
     format!(
@@ -30,10 +32,8 @@ pub(super) fn forecast_url(place: &Place) -> String {
          &current=temperature_2m,weather_code,is_day\
          &hourly=temperature_2m,weather_code,is_day\
          &daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max\
-         &timezone=auto&forecast_days={DAYS}&forecast_hours={}",
-        place.latitude,
-        place.longitude,
-        HOURS + 1
+         &timezone=auto&forecast_days={DAYS}",
+        place.latitude, place.longitude,
     )
 }
 
@@ -84,6 +84,7 @@ struct ForecastAnswer {
 
 #[derive(Deserialize)]
 struct Current {
+    time: String,
     temperature_2m: f64,
     weather_code: u8,
     is_day: u8,
@@ -107,6 +108,27 @@ struct Daily {
     precipitation_probability_max: Vec<Option<f64>>,
 }
 
+impl Hourly {
+    /// The forecast of the `i`th hour, unless incomplete.
+    fn hour(&self, i: usize) -> Option<Hour> {
+        Some(Hour {
+            hour: self.time.get(i)?.get(11..13)?.parse().ok(),
+            temperature: (*self.temperature_2m.get(i)?)?,
+            code: (*self.weather_code.get(i)?)?,
+            is_day: self.is_day.get(i).copied().flatten().is_none_or(|d| d != 0),
+        })
+    }
+
+    /// The [`DAY_HOURS`] of `date` (`2026-12-14`).
+    fn of_day(&self, date: &str) -> Vec<Hour> {
+        (0..self.time.len())
+            .filter(|&i| self.time[i].starts_with(date))
+            .filter_map(|i| self.hour(i))
+            .filter(|h| h.hour.is_some_and(|h| DAY_HOURS.contains(&h)))
+            .collect()
+    }
+}
+
 pub(super) fn parse_forecast(body: &[u8], place: &str) -> Result<Weather> {
     let answer: ForecastAnswer = serde_json::from_slice(body).map_err(invalid)?;
     let current = answer.current;
@@ -117,25 +139,18 @@ pub(super) fn parse_forecast(body: &[u8], place: &str) -> Result<Weather> {
         is_day: current.is_day != 0,
     }];
     let hourly = answer.hourly;
-    // The first step is the current hour, already shown as "now".
-    for (i, time) in hourly.time.iter().enumerate().skip(1).take(HOURS) {
-        let (Some(Some(temperature)), Some(Some(code))) =
-            (hourly.temperature_2m.get(i), hourly.weather_code.get(i))
-        else {
-            continue;
-        };
-        hours.push(Hour {
-            hour: time.get(11..13).and_then(|h| h.parse().ok()),
-            temperature: *temperature,
-            code: *code,
-            is_day: hourly
-                .is_day
-                .get(i)
-                .copied()
-                .flatten()
-                .is_none_or(|d| d != 0),
-        });
-    }
+    // The steps start at midnight; ISO times sort as text. The current hour
+    // is already shown as "now".
+    let this_hour = current
+        .time
+        .get(..13)
+        .ok_or_else(|| invalid("no current time"))?;
+    hours.extend(
+        (0..hourly.time.len())
+            .filter(|&i| hourly.time[i].get(..13).is_some_and(|t| t > this_hour))
+            .take(HOURS)
+            .filter_map(|i| hourly.hour(i)),
+    );
     let daily = answer.daily;
     let days: Vec<Day> = daily
         .time
@@ -154,6 +169,7 @@ pub(super) fn parse_forecast(body: &[u8], place: &str) -> Result<Weather> {
                     .map(percent),
                 max: (*daily.temperature_2m_max.get(i)?)?,
                 min: (*daily.temperature_2m_min.get(i)?)?,
+                hours: hourly.of_day(date),
             })
         })
         .collect();
@@ -208,10 +224,15 @@ pub(super) mod tests {
     pub const FORECAST: &str = r#"{"latitude":41.875,"longitude":12.5,"timezone":"Europe/Rome",
         "current":{"time":"2026-12-12T13:45","interval":900,"temperature_2m":13.6,
             "weather_code":2,"is_day":1},
-        "hourly":{"time":["2026-12-12T13:00","2026-12-12T14:00","2026-12-12T15:00",
-            "2026-12-12T16:00","2026-12-12T17:00","2026-12-12T18:00","2026-12-12T19:00"],
-            "temperature_2m":[13.2,13.9,13.5,12.4,null,10.1,9.6],
-            "weather_code":[2,2,1,1,0,0,0],"is_day":[1,1,1,1,0,0,0]},
+        "hourly":{"time":["2026-12-12T12:00","2026-12-12T13:00","2026-12-12T14:00","2026-12-12T15:00",
+            "2026-12-12T16:00","2026-12-12T17:00","2026-12-12T18:00","2026-12-12T19:00",
+            "2026-12-12T20:00","2026-12-13T00:00","2026-12-13T03:00","2026-12-13T04:00",
+            "2026-12-13T06:00","2026-12-13T09:00","2026-12-13T12:00","2026-12-13T15:00",
+            "2026-12-13T18:00","2026-12-13T21:00"],
+            "temperature_2m":[12.8,13.2,13.9,13.5,12.4,null,10.1,9.6,
+                9.0,8.0,7.5,7.4,7.0,9.1,12.0,11.5,null,8.2],
+            "weather_code":[2,2,2,1,1,0,0,0,0,3,61,61,61,63,3,3,2,0],
+            "is_day":[1,1,1,1,1,0,0,0,0,0,0,0,0,1,1,1,0,0]},
         "daily":{"time":["2026-12-12","2026-12-13","2026-12-14","2026-12-15","2026-12-16",
             "2026-12-17"],
             "weather_code":[2,61,3,0,1,80],
@@ -234,7 +255,7 @@ pub(super) mod tests {
             longitude: 12.511_33,
         });
         assert!(url.contains("latitude=41.8919&longitude=12.5113&"), "{url}");
-        assert!(url.ends_with("forecast_days=7&forecast_hours=7"), "{url}");
+        assert!(url.ends_with("forecast_days=7"), "{url}");
     }
 
     #[test]
@@ -276,6 +297,12 @@ pub(super) mod tests {
             ]
         );
         assert_eq!(weather.days[1].precipitation, Some(80));
+        // Sunday has its own hours; 18:00 has no temperature.
+        let sunday = &weather.days[1].hours;
+        let labels: Vec<_> = sunday.iter().map(Hour::label).collect();
+        assert_eq!(labels, ["03", "06", "09", "12", "15", "21"]);
+        assert_eq!(sunday[2].code, 63);
+        assert!(!sunday[0].is_day && sunday[2].is_day);
         assert_eq!(weather.days[2].precipitation, None);
         assert!(parse_forecast(b"{}", "x").is_err());
         let _de = i18n::scoped(i18n::Lang::De);
