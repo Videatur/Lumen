@@ -7,7 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.1] - 2026-12-15
+## [0.5.2] - 2026-12-15
+
+### Added
+-- **Weather by day** as OS X El Capitan Spotlight now you can lookup weather by day.
+
+## [0.5.1]
 
 ### Added
 
@@ -333,3 +338,4 @@ First public release.
 [0.4.0]: https://github.com/Videatur/Lumen/releases/tag/v0.4.0
 [0.5.0]: https://github.com/Videatur/Lumen/releases/tag/v0.5.0
 [0.5.1]: https://github.com/Videatur/Lumen/releases/tag/v0.5.1
+[0.5.2]: https://github.com/Videatur/Lumen/releases/tag/v0.5.2

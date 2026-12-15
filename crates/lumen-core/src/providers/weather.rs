@@ -2,7 +2,7 @@
 
 use super::Provider;
 use crate::matcher::Query;
-use crate::weather::{Lookup, WEATHER_ID, WeatherService, parse_query};
+use crate::weather::{Lookup, WEATHER_ID, Weather, WeatherService, parse_query};
 use crate::{Action, ItemKind, SearchItem, i18n};
 
 /// Above everything else, like the calculator: it becomes the top hit.
@@ -44,8 +44,18 @@ impl Provider for WeatherProvider {
             return;
         };
         let m = i18n::t();
+        let when = parse_query(query.text).and_then(|q| q.when);
         let (title, subtitle) = match self.service.lookup(&place).0 {
-            Lookup::Ready(weather) => (i18n::fill(m.weather_in, &weather.place), weather.summary()),
+            Lookup::Ready(weather) => {
+                let summary = match when {
+                    Some(when) => weather.day_index(when).map_or_else(
+                        || m.weather_unavailable.to_owned(),
+                        |i| Weather::day_summary(&weather.days[i]),
+                    ),
+                    None => weather.summary(),
+                };
+                (i18n::fill(m.weather_in, &weather.place), summary)
+            }
             Lookup::Pending => (
                 i18n::fill(m.weather_in, &place),
                 m.weather_loading.to_owned(),

@@ -11,7 +11,7 @@ use crate::i18n;
 use crate::util::percent_encode;
 
 /// Days in the panel, today included.
-const DAYS: usize = 6;
+const DAYS: usize = 7;
 /// Hours after the current one in the panel.
 const HOURS: usize = 6;
 
@@ -234,7 +234,7 @@ pub(super) mod tests {
             longitude: 12.511_33,
         });
         assert!(url.contains("latitude=41.8919&longitude=12.5113&"), "{url}");
-        assert!(url.ends_with("forecast_days=6&forecast_hours=7"), "{url}");
+        assert!(url.ends_with("forecast_days=7&forecast_hours=7"), "{url}");
     }
 
     #[test]

@@ -8,13 +8,14 @@
 //! the synchronous provider only reads the in-memory cache.
 
 mod api;
+mod days;
 mod query;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-pub use query::parse_query;
+pub use query::{When, parse_query};
 
 use crate::error::Result;
 use crate::i18n;
@@ -107,6 +108,25 @@ impl Weather {
     /// Today's forecast.
     pub fn today(&self) -> &Day {
         &self.days[0]
+    }
+
+    /// Index in [`Self::days`] of the day asked for, if forecast.
+    pub fn day_index(&self, when: When) -> Option<usize> {
+        match when {
+            When::Offset(n) => Some(usize::from(n)).filter(|&i| i < self.days.len()),
+            When::Weekday(w) => self.days.iter().position(|d| d.weekday == w),
+        }
+    }
+
+    /// "Domenica · 14° / 6° · Pioggia", in the active language.
+    pub fn day_summary(day: &Day) -> String {
+        format!(
+            "{} · {} / {} · {}",
+            day.label(),
+            format_temperature(day.max),
+            format_temperature(day.min),
+            describe(day.code)
+        )
     }
 
     /// "12° · Partly cloudy", in the active language.

@@ -1640,7 +1640,13 @@ impl Launcher {
         if selected.kind == ItemKind::Weather
             && let Some((place, lookup)) = &self.weather
         {
-            return Some(Self::render_weather(place, lookup).into_any_element());
+            let day = match lookup {
+                Lookup::Ready(w) => weather::parse_query(&self.query)
+                    .and_then(|q| q.when)
+                    .and_then(|when| w.day_index(when)),
+                _ => None,
+            };
+            return Some(Self::render_weather(place, lookup, day).into_any_element());
         }
         if let Some(answer) = self.clock_answer(selected) {
             return Some(Self::render_clock(answer).into_any_element());
@@ -1799,7 +1805,7 @@ impl Launcher {
 
     /// Spotlight-style weather: conditions and temperature, the next
     /// hours in a row, then one line per day; the data credit at the bottom.
-    fn render_weather(place: &str, lookup: &Lookup) -> gpui::AnyElement {
+    fn render_weather(place: &str, lookup: &Lookup, day: Option<usize>) -> gpui::AnyElement {
         let m = i18n::t();
         let panel = || {
             div()
@@ -1836,7 +1842,9 @@ impl Launcher {
                 .into_any_element()
         };
         match lookup {
-            Lookup::Ready(w) => panel().child(Self::render_forecast(w)).into_any_element(),
+            Lookup::Ready(w) => panel()
+                .child(Self::render_forecast(w, day))
+                .into_any_element(),
             Lookup::Pending => message(
                 "🌤️",
                 i18n::fill(m.weather_in, place),
@@ -2083,9 +2091,23 @@ impl Launcher {
             .children(rows)
     }
 
-    fn render_forecast(w: &Weather) -> impl IntoElement {
+    /// `day`: index of the day asked for ("meteo domani"), shown in the
+    /// header instead of the current conditions and marked in the list.
+    fn render_forecast(w: &Weather, day: Option<usize>) -> impl IntoElement {
         let now = w.now();
-        let today = w.today();
+        let today = day.map_or_else(|| w.today(), |i| &w.days[i]);
+        let (icon, code, temperature) = match day {
+            Some(_) => (weather::icon(today.code, true), today.code, today.max),
+            None => (
+                weather::icon(now.code, now.is_day),
+                now.code,
+                now.temperature,
+            ),
+        };
+        let title = match day {
+            Some(_) => format!("{} · {}", w.place, today.label()),
+            None => w.place.clone(),
+        };
         let rain = today
             .precipitation
             .map(|p| i18n::fill(i18n::t().rain_chance, p));
@@ -2096,12 +2118,7 @@ impl Launcher {
             .flex()
             .items_center()
             .gap_3()
-            .child(
-                div()
-                    .text_size(px(44.))
-                    .flex_none()
-                    .child(weather::icon(now.code, now.is_day)),
-            )
+            .child(div().text_size(px(44.)).flex_none().child(icon))
             .child(
                 div()
                     .flex_1()
@@ -2116,9 +2133,9 @@ impl Launcher {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme::text())
                             .truncate()
-                            .child(w.place.clone()),
+                            .child(title),
                     )
-                    .child(div().truncate().child(weather::describe(now.code)))
+                    .child(div().truncate().child(weather::describe(code)))
                     .when_some(rain, |d, rain| d.child(div().truncate().child(rain)))
                     .child(div().child(i18n::fill2(
                         i18n::t().max_min,
@@ -2131,10 +2148,10 @@ impl Launcher {
                     .flex_none()
                     .text_size(px(52.))
                     .font_weight(gpui::FontWeight::LIGHT)
-                    .child(weather::format_temperature(now.temperature)),
+                    .child(weather::format_temperature(temperature)),
             );
         let hours = Self::render_hours(w);
-        let days = Self::render_days(w);
+        let days = Self::render_days(w, day);
         let rule = || div().h(px(1.)).flex_none().mx_5().bg(theme::divider());
         div()
             .size_full()
@@ -2188,7 +2205,9 @@ impl Launcher {
             }))
     }
 
-    fn render_days(w: &Weather) -> impl IntoElement + use<> {
+    /// Six days, today first; the 7th only when it is the one asked for.
+    fn render_days(w: &Weather, selected: Option<usize>) -> impl IntoElement + use<> {
+        let skip = usize::from(selected.is_some_and(|i| i >= 6));
         div()
             .flex_1()
             .px_5()
@@ -2196,49 +2215,63 @@ impl Launcher {
             .flex()
             .flex_col()
             .text_size(px(14.))
-            .children(w.days.iter().map(|day| {
-                div()
-                    .h(px(28.))
-                    .flex()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().truncate().child(day.label()))
-                    .child(
+            .children(
+                w.days
+                    .iter()
+                    .enumerate()
+                    .skip(skip)
+                    .take(6)
+                    .map(|(i, day)| {
                         div()
-                            .w(px(30.))
-                            .flex_none()
-                            .text_size(px(17.))
-                            .child(weather::icon(day.code, true)),
-                    )
-                    .child(
-                        div()
-                            .w(px(48.))
-                            .flex_none()
-                            .text_size(px(12.))
-                            .text_color(theme::accent())
+                            .h(px(28.))
+                            .when(selected == Some(i), |d| {
+                                d.font_weight(gpui::FontWeight::BOLD)
+                                    .bg(theme::selected())
+                                    .rounded_md()
+                                    .mx(px(-6.))
+                                    .px(px(6.))
+                            })
+                            .flex()
+                            .items_center()
+                            .child(div().flex_1().min_w_0().truncate().child(day.label()))
                             .child(
-                                day.precipitation
-                                    .filter(|p| *p > 0)
-                                    .map_or_else(String::new, |p| format!("{p}%")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w(px(40.))
-                            .flex_none()
-                            .flex()
-                            .justify_end()
-                            .child(weather::format_temperature(day.max)),
-                    )
-                    .child(
-                        div()
-                            .w(px(40.))
-                            .flex_none()
-                            .flex()
-                            .justify_end()
-                            .text_color(theme::muted())
-                            .child(weather::format_temperature(day.min)),
-                    )
-            }))
+                                div()
+                                    .w(px(30.))
+                                    .flex_none()
+                                    .text_size(px(17.))
+                                    .child(weather::icon(day.code, true)),
+                            )
+                            .child(
+                                div()
+                                    .w(px(48.))
+                                    .flex_none()
+                                    .text_size(px(12.))
+                                    .text_color(theme::accent())
+                                    .child(
+                                        day.precipitation
+                                            .filter(|p| *p > 0)
+                                            .map_or_else(String::new, |p| format!("{p}%")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(40.))
+                                    .flex_none()
+                                    .flex()
+                                    .justify_end()
+                                    .child(weather::format_temperature(day.max)),
+                            )
+                            .child(
+                                div()
+                                    .w(px(40.))
+                                    .flex_none()
+                                    .flex()
+                                    .justify_end()
+                                    .text_color(theme::muted())
+                                    .child(weather::format_temperature(day.min)),
+                            )
+                    }),
+            )
     }
 
     /// Spotlight-style detail of a calculation, centred: the expression in
